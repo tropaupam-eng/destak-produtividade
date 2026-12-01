@@ -10557,7 +10557,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.387';
+const APP_VERSION = '4.89.388';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -13458,6 +13458,30 @@ const ROTAS_RI       = new Set(['PETRO','JUA','CEASA','RETIRA','PETROLINA','JUAZ
 const ROTAS_CONTAGEM = new Set(['PETRO','JUA','CEASA','PETROLINA','JUAZEIRO']);
 
 // ── Helper: retorna a unidade do usuário logado (admin = '' = sem filtro) ──
+// Unidade de uma carga quando a pré-carga (demandas_rota.unidade) veio vazia — acontece quando quem criou é admin,
+// que não tem unidade própria. Só devolve valor de DADO REGISTRADO, nunca chute: 1º a unidade do ERP dos pedidos da
+// carga (só se for uma única), 2º a unidade do cadastro do veículo. Sem nenhuma das duas devolve '' (fica em branco).
+async function _unidadeDaCarga(carga, veiculo){
+  const NOME = {'1':'1 - CD','3':'3 - PETROLINA'};
+  try{
+    if(carga){
+      const peds = await supaFetch(`base_data?carga=eq.${encodeURIComponent(carga)}&select=pedido&limit=500`).catch(()=>[]);
+      const lista = [...new Set((peds||[]).map(r=>r.pedido).filter(Boolean))];
+      if(lista.length){
+        const inf = await supaFetch(`pedidos_info_erp?pedido=in.(${lista.map(encodeURIComponent).join(',')})&select=unidade_erp`).catch(()=>[]);
+        const us = [...new Set((inf||[]).map(r=>String(r.unidade_erp||'')).filter(Boolean))];
+        if(us.length===1 && NOME[us[0]]) return NOME[us[0]];
+      }
+    }
+    const pl = (veiculo||'').toUpperCase().trim();
+    if(pl && pl.length<=8 && !/DEFINIR/.test(pl)){
+      const v = await supaFetch(`veiculos?placa=eq.${encodeURIComponent(pl)}&select=unidade&limit=1`).catch(()=>[]);
+      const u = ((v&&v[0]&&v[0].unidade)||'').trim();
+      if(u) return u;
+    }
+  }catch(_){}
+  return '';
+}
 async function _getUnidadeUsuario(){
   const isAdmin = (USUARIO_LOGADO?.perfil === 'admin');
   if(isAdmin) return '';
@@ -17611,7 +17635,7 @@ async function vincularAjudanteCarga(){
         // (Utilização de Frotas etc.), mesmo a pré-carga tendo unidade preenchida.
         await supaFetch('lancamentos',{method:'POST',body:JSON.stringify({
           carga:Number(carga), motorista:motoristaReal, motorista_id:motoristaIdPorNome(motoristaReal),
-          ajudante:(AJUDANTE.nome||'').toUpperCase(), rota:rotaBd, und:dem[0]?.unidade||'',
+          ajudante:(AJUDANTE.nome||'').toUpperCase(), rota:rotaBd, und:dem[0]?.unidade||await _unidadeDaCarga(carga, dem[0]?.veiculo)||'',
           rire:getRireFromRota(rotaBd)||'R.E.', vinculado:true, pendente:false,
           ts:agora, mes_ano:mesAno, fonte:'ajudante_vinculo'
         })}).catch(e=>console.warn('vincularAjudanteCarga: falha ao criar lançamento p/ carga '+carga+':', e.message));
@@ -26820,7 +26844,7 @@ async function confirmarSaidaRota(){
               // falta, cai na unidade de quem confirmou o fim de viagem (normalmente
               // é staff da própria unidade da carga) em vez de gravar em branco e
               // sumir de qualquer relatório filtrado por unidade.
-              und: dem.unidade || dem.und || await _getUnidadeUsuario().catch(()=>'') || '',
+              und: dem.unidade || dem.und || await _unidadeDaCarga(dem.carga, dem.veiculo) || await _getUnidadeUsuario().catch(()=>'') || '',
               rire: 'R.E.',
               vinculado: false,
               pendente: true,
