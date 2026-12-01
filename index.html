@@ -10557,7 +10557,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.394';
+const APP_VERSION = '4.89.395';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -35572,14 +35572,29 @@ async function _carregarOtifMes(mes, und){
   // Busca rotas, lançamentos e saídas primeiro para descobrir cargas do mês
   const [rotasRows, lancRowsTodos, saidaRows, feriadosRows] = await Promise.all([
     supaFetch(`rotas?ativo=eq.true&select=nome,tipo,prazo_otif`,{_quiet:true}).catch(()=>[]),
-    supaFetch(`lancamentos?ts=gte.${mes}-01T00:00:00-03:00&ts=lt.${proximo}-01T00:00:00-03:00${undFilter}&select=carga,ts,rota,rire,motorista,veiculo,ajudante,und,fonte&limit=20000`,{_quiet:true}).catch(()=>[]),
+    supaFetch(`lancamentos?ts=gte.${mes}-01T00:00:00-03:00&ts=lt.${proximo}-01T00:00:00-03:00${undFilter}&select=carga,ts,rota,rire,motorista,veiculo,ajudante,und,fonte,pendente&limit=20000`,{_quiet:true}).catch(()=>[]),
     supaFetch(`demandas_rota?ts_saiu=gte.${mes}-01T00:00:00-03:00&ts_saiu=lt.${proximo}-01T00:00:00-03:00&select=carga,data_saida,ts_saiu&limit=20000`,{_quiet:true}).catch(()=>[]),
     // Feriados do ano — não dependem de nada acima, então vão na mesma rodada
     supaFetch(`feriados?data=gte.${mes.slice(0,4)}-01-01&data=lte.${mes.slice(0,4)}-12-31&select=data`,{_quiet:true}).catch(()=>[]),
   ]);
   // Abastecimento de Loja não entra em nenhum OTIF (pedido do usuário, 2026-11-03): sem o lançamento dessas cargas elas saem do
   // universo (cargasMes) e, por consequência, de base_data/entregas/stats e de todas as telas que leem este resultado.
-  const lancRows = (lancRowsTodos||[]).filter(l=>l.fonte!=='abastecimento_loja');
+  let lancRows = (lancRowsTodos||[]).filter(l=>l.fonte!=='abastecimento_loja');
+  // Auto-registro do motorista ainda PENDENTE (fonte motorista_b, pendente, sem rota) = "só um comparativo do motorista", não é carga lançada
+  // de verdade até a Expedição completar a rota (ver _processarRegistroCargaMotoristaBg). Sem rota o OTIF o tratava como R.E. por padrão e
+  // contava carga que nem saiu (nov/2026: cargas 16553, 16909, 16934, 16953 = 10 pedidos). Só entra se a carga já saiu na Expedição
+  // (saiu/fim de viagem/concluída). Se a consulta falhar, mantém tudo (nunca esconde dado por erro de leitura).
+  {
+    const _ehPend = l => l.fonte==='motorista_b' && l.pendente && !String(l.rota||'').trim();
+    const _pc = [...new Set(lancRows.filter(_ehPend).map(l=>l.carga).filter(c=>c!=null))];
+    if(_pc.length){
+      const _dm = await supaFetch(`demandas_rota?carga=in.(${_pc.join(',')})&select=carga,status&limit=2000`,{_quiet:true}).catch(()=>null);
+      if(Array.isArray(_dm)){
+        const _sairam = new Set(_dm.filter(d=>['saiu','fim_viagem','concluido'].includes(d.status)).map(d=>String(Math.round(Number(d.carga)))));
+        lancRows = lancRows.filter(l=> !_ehPend(l) || _sairam.has(String(Math.round(Number(l.carga)))));
+      }
+    }
+  }
   // Atualizar ROTAS_RI com cadastro para getRireFromRota classificar corretamente
   (rotasRows||[]).forEach(r=>{
     if(r.tipo==='RI'||r.tipo==='R.I.') ROTAS_RI.add((r.nome||'').toUpperCase());
