@@ -10557,7 +10557,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.385';
+const APP_VERSION = '4.89.387';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -39754,12 +39754,12 @@ async function _pnHtmlDados(chave, mes, und, ctx){
   throw new Error('Indicador desconhecido: '+chave);
 }
 // Monta o HTML numa área medida (mesma largura dos cards do Painel) para o conversor ler a posição de cada elemento.
-function _pnMontarTemp(html){
+function _pnMontarTemp(html, larg){
   const cont = document.querySelector('#page-painel-indicadores > .container');
   if(!cont) throw new Error('Área do Painel não encontrada');
   document.querySelectorAll('.painel-ind-aba').forEach(a=>{ a.style.display = 'none'; });
   _pnDesmontarTemp();
-  const t = document.createElement('div'); t.id = 'pn-temp'; t.innerHTML = html; cont.appendChild(t);
+  const t = document.createElement('div'); t.id = 'pn-temp'; if(larg) t.style.cssText = 'width:'+larg+'px;box-sizing:border-box'; t.innerHTML = html; cont.appendChild(t);
   return t.firstElementChild;
 }
 function _pnDesmontarTemp(){ const t = document.getElementById('pn-temp'); if(t) t.remove(); }
@@ -39864,10 +39864,19 @@ async function gerarApresentacaoPainelIndicadores(){
       } else if(it.tipo === 'semFonte'){ semFonte.push(it.titulo);
       } else if(it.tipo === 'dados'){
         try{
-          const card = _pnMontarTemp(await _pnHtmlDados(it.dados, mes, und, ctx));
-          const pad = card.style.padding; card.style.padding = '10px';
-          let g; try{ g = await _pnExtrair(card); } finally { card.style.padding = pad; _pnDesmontarTemp(); }
-          if(!g.ops.length) throw new Error('Card sem conteúdo');
+          const htmlDados = await _pnHtmlDados(it.dados, mes, und, ctx);
+          // Slide alto e estreito sobra margem dos lados no 16:9 e o conteúdo fica pequeno: se a proporção sair abaixo de ~1,6,
+          // remonta mais largo (1,3x, 1,6x, 1,9x a largura do Painel) e fica com a primeira que chegar perto de 16:9 (ou a mais larga).
+          const larguraBase = (document.querySelector('#page-painel-indicadores > .container') || {}).clientWidth || 1200;
+          let g = null;
+          for(const fator of [1, 1.3, 1.6, 1.9]){
+            const card = _pnMontarTemp(htmlDados, fator === 1 ? 0 : Math.round(larguraBase * fator));
+            const pad = card.style.padding; card.style.padding = '10px';
+            let gi; try{ gi = await _pnExtrair(card); } finally { card.style.padding = pad; _pnDesmontarTemp(); }
+            if(!gi.ops.length) throw new Error('Card sem conteúdo');
+            if(!g || (gi.w / gi.h) > (g.w / g.h)) g = gi;
+            if(gi.w / gi.h >= 1.6) break;
+          }
           const sl = pptx.addSlide({ masterName:'PN_CONTEUDO', sectionTitle:secaoAtual || undefined });
           _pnEmitir(pptx, sl, [g], { x:0.45, y:0.3, w:PN_LARG-0.9, h:PN_ALT-0.6 });
           sl.addNotes(it.titulo + (it.n ? ' — slide ' + it.n + ' do modelo ABC.' : ' — não existe no modelo ABC; entra na seção ' + (secaoAtual || 'Expedição') + ' do Painel.'));
@@ -42322,8 +42331,8 @@ async function carregarPainelConferenciaPrazo(mesSelecionado){
 // Núcleo da Liberação no Prazo por mês (mesma fonte do card mensal: Calendário de Saídas),
 // usado em loop pelos 12 meses do ano na visão anual.
 async function _calcLiberacaoNoPrazoMes(mes, undSel, rireSel){
-  const { noPrazo, fora } = await _liberacaoCalendarioMes(mes, undSel, rireSel);
-  return { noPrazo, fora };
+  const r = await _liberacaoCalendarioMes(mes, undSel, rireSel);
+  return { noPrazo: r.noPrazo, fora: r.fora, extra: (r.extras || []).length };
 }
 
 // Agrega _calcLiberacaoNoPrazoMes/_calcCarregamentoNoPrazoMes pelos 12 meses
@@ -42332,21 +42341,23 @@ async function _calcLiberacaoNoPrazoMes(mes, undSel, rireSel){
 async function _calcNoPrazoAno(calcMesFn, anoSel, undSel, rireSel){
   const bMes = Array(12).fill(null);
   const porMes = Array(12).fill(null);   // {noPrazo, fora} de cada mês com dado (seleção de meses na barra)
-  let noPrazoTotal=0, foraTotal=0;
+  let noPrazoTotal=0, foraTotal=0, extraTotal=0;
   const mesAtualStr = hojeDataBRT().slice(0,7);   // mês atual em horário de Salvador
   for(let m=1;m<=12;m++){
     const mesStr = anoSel+'-'+String(m).padStart(2,'0');
     if(mesStr > mesAtualStr) break;
     const r = await calcMesFn(mesStr, undSel, rireSel).catch(()=>null);
     if(!r) continue;
-    const total = r.noPrazo + r.fora;
-    if(total>0){ bMes[m-1] = (r.pct != null ? r.pct : r.noPrazo/total*100); porMes[m-1] = { noPrazo: r.noPrazo, fora: r.fora }; }   // mês com planilha traz o próprio % (média das semanas)
+    const extra = r.extra || 0;   // rotas extras (sem agendamento) contam junto com as no prazo, igual ao slide mensal (pedido do usuário, 30/11)
+    const total = r.noPrazo + r.fora + extra;
+    if(total>0){ bMes[m-1] = (r.pct != null ? r.pct : (r.noPrazo+extra)/total*100); porMes[m-1] = { noPrazo: r.noPrazo, fora: r.fora, extra }; }   // mês com planilha traz o próprio % (média das semanas)
     noPrazoTotal += r.noPrazo;
     foraTotal += r.fora;
+    extraTotal += extra;
   }
-  const total = noPrazoTotal + foraTotal;
-  const pctAnual = total>0 ? (noPrazoTotal/total*100) : 0;
-  return { bMes, porMes, noPrazoTotal, foraTotal, pctAnual };
+  const total = noPrazoTotal + foraTotal + extraTotal;
+  const pctAnual = total>0 ? ((noPrazoTotal+extraTotal)/total*100) : 0;
+  return { bMes, porMes, noPrazoTotal, foraTotal, extraTotal, pctAnual };
 }
 
 async function carregarPainelConferenciaPrazoAno(){
@@ -42355,16 +42366,17 @@ async function carregarPainelConferenciaPrazoAno(){
   try {
     const anoSel = _anoSelPainelIndicadores();
     const rireSel = window._painelIndRireSel || '';
-    const { bMes, noPrazoTotal, foraTotal, pctAnual } = await _calcNoPrazoAno(_calcLiberacaoNoPrazoMes, anoSel, window._painelIndUndSel||'', rireSel);
+    const { bMes, noPrazoTotal, foraTotal, extraTotal, pctAnual } = await _calcNoPrazoAno(_calcLiberacaoNoPrazoMes, anoSel, window._painelIndUndSel||'', rireSel);
     const eyebrowRire = rireSel==='RI' ? ' · R.I.' : rireSel==='RE' ? ' · R.E.' : '';
     container.innerHTML = _renderCardVisaoAnualPercentual({
       indicador: 'INDICADOR 03 · SAÍDA DO VEÍCULO'+eyebrowRire, titulo: 'Liberação no Prazo', area: 'OPERAÇÕES / DISTRIBUIÇÃO',
       anoSel, pctAnual, metaNum: 90, invertido: true, bMes,
       composicaoItems: [
         {label:'NO PRAZO', valor: noPrazoTotal, desc:'Saiu na data agendada (Calendário de Saídas).'},
+        {label:'ROTAS EXTRAS', valor: extraTotal, desc:'Saíram sem agendamento no calendário: sem prazo, contam como no prazo no percentual (igual ao slide mensal).'},
         {label:'FORA DO PRAZO', valor: foraTotal, desc:'Saiu depois da data, ou passou da data sem saída registrada.'},
       ],
-      baseTxt: `${noPrazoTotal+foraTotal} registros no ano`
+      baseTxt: `${noPrazoTotal+foraTotal+extraTotal} registros no ano`
     });
     _featherReplace();
   } catch(e){
@@ -43432,9 +43444,10 @@ async function _calcCarregamentoNoPrazoMes(mes, undSel, rireSel){
   if(rireSel !== 'RI'){ const dePlanilha = await _carregPrazoDaPlanilha(mes, undSel); if(dePlanilha) return dePlanilha; }   // mês com planilha de Rotas Externas (em R.I. segue o sistema)
   const D = await _carregClassificarMes(mes, undSel, rireSel);   // mesma classificação do quadro por semana e do calendário
   let noPrazo = 0, fora = 0;
-  D.cargas.forEach(c=>{ if(c.tipo === 'ok') noPrazo++; else if(c.tipo === 'fora') fora++; });
+  let extra = 0;
+  D.cargas.forEach(c=>{ if(c.tipo === 'ok') noPrazo++; else if(c.tipo === 'fora') fora++; else if(c.tipo === 'extra') extra++; });
   fora += (D.pendentesFora || []).length;   // rota agendada que já passou do dia sem carregamento finalizado
-  return { noPrazo, fora };
+  return { noPrazo, fora, extra };
 }
 
 // Clique numa barra de EVOLUÇÃO MENSAL do Carregamento no Prazo (Visão Anual): mesma regra do Absenteísmo
@@ -43467,25 +43480,26 @@ async function carregarPainelCarregamentoPrazoAno(){
       dados = await _calcNoPrazoAno(calcMesAno, anoSel, window._painelIndUndSel||'', rireSel);
       window._carregAnoCache = { chave: chaveCache, dados };
     }
-    const { bMes, porMes, noPrazoTotal, foraTotal, pctAnual } = dados;
+    const { bMes, porMes, noPrazoTotal, foraTotal, extraTotal = 0, pctAnual } = dados;
     const eyebrowRire = rireSel==='RI' ? ' · R.I.' : rireSel==='RE' ? ' · R.E.' : '';
     // Meses clicados nas barras (Ctrl+clique soma, Shift+clique faz intervalo); mês sem dado é descartado.
     const mesSelIdx = _absSelArr(window._absAnoMesSelPorPrefixo['carreg-prazo']).filter(i => porMes[i]);
     const msSel = mesSelIdx.map(i => porMes[i]);
-    const selNoPrazo = msSel.reduce((a,m)=>a+m.noPrazo,0), selFora = msSel.reduce((a,m)=>a+m.fora,0);
+    const selNoPrazo = msSel.reduce((a,m)=>a+m.noPrazo,0), selFora = msSel.reduce((a,m)=>a+m.fora,0), selExtra = msSel.reduce((a,m)=>a+(m.extra||0),0);
     const temSel = msSel.length > 0;
-    const pctSel = temSel ? (mesSelIdx.length === 1 ? bMes[mesSelIdx[0]] : selNoPrazo/(selNoPrazo+selFora)*100) : null;
+    const pctSel = temSel ? (mesSelIdx.length === 1 ? bMes[mesSelIdx[0]] : (selNoPrazo+selExtra)/(selNoPrazo+selFora+selExtra)*100) : null;
     const nomesSel = mesSelIdx.map(i => NOMES_MES_PT_ABREV[i]);
     const mesSelLabel = temSel ? ((nomesSel.length<=4 ? nomesSel.join(' + ') : nomesSel.length+' MESES')+'/'+anoSel) : null;
-    const vNoPrazo = temSel ? selNoPrazo : noPrazoTotal, vFora = temSel ? selFora : foraTotal;
+    const vNoPrazo = temSel ? selNoPrazo : noPrazoTotal, vFora = temSel ? selFora : foraTotal, vExtra = temSel ? selExtra : extraTotal;
     container.innerHTML = _renderCardVisaoAnualPercentual({
       indicador: 'INDICADOR 04 · CONFERÊNCIA DO ARMAZÉM'+eyebrowRire, titulo: 'Carregamento no Prazo', area: 'OPERAÇÕES / EXPEDIÇÃO',
       anoSel, pctAnual, metaNum: 90, invertido: true, bMes,
       composicaoItems: [
         {label:'NO PRAZO', valor: vNoPrazo, desc:'Conferência concluída até a data de saída. Meses com planilha de Rotas Externas usam as "Realizadas no Prazo" da tabela dela.'},
+        {label:'ROTAS EXTRAS', valor: vExtra, desc:'Saíram sem agendamento: sem prazo, contam como no prazo no percentual (igual ao slide mensal). Meses de planilha não têm esse dado.'},
         {label:'FORA DO PRAZO', valor: vFora, desc:'Conferência depois da saída, ou sem conferência "ok" registrada. Na planilha: rotas previstas que não foram realizadas no prazo.'},
       ],
-      baseTxt: temSel ? `${vNoPrazo+vFora} registros ${mesSelIdx.length>1?'nos meses':'no mês'}` : `${noPrazoTotal+foraTotal} registros no ano`,
+      baseTxt: temSel ? `${vNoPrazo+vFora+vExtra} registros ${mesSelIdx.length>1?'nos meses':'no mês'}` : `${noPrazoTotal+foraTotal+extraTotal} registros no ano`,
       onMesClick: '_toggleMesCarregAno', mesSelIdx, mesSelLabel,
       pctView: pctSel, dentroDaMetaView: temSel ? pctSel >= 90 : null
     });
