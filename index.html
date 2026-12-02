@@ -10555,7 +10555,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.400';
+const APP_VERSION = '4.89.401';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -12024,14 +12024,16 @@ async function pushBaseData(records){
         }));
       }
       // Preencher ajudantes que se vincularam antes da planilha existir
-      for(const c of cargasKeys){
-        const ex = records.find(r => Math.round(Number(r.carga)) === Number(c));
-        await preencherAjudantesPendentes(
-          Number(c),
-          (ex?.condutor||'').toUpperCase().trim(),
-          ex?.rota||'',
-          ex?.mes_ano||''
-        ).catch(()=>{});
+      for(let i=0; i<cargasKeys.length; i+=5){
+        await Promise.all(cargasKeys.slice(i,i+5).map(c=>{
+          const ex = records.find(r => Math.round(Number(r.carga)) === Number(c));
+          return preencherAjudantesPendentes(
+            Number(c),
+            (ex?.condutor||'').toUpperCase().trim(),
+            ex?.rota||'',
+            ex?.mes_ano||''
+          ).catch(()=>{});
+        }));
       }
     }catch(_){}
   })();
@@ -57932,7 +57934,7 @@ function _supaRegistrarFalha(path, restOpts, e){
 
 // supaFetch com timeout, retry automático e loading global
 const _supaFetchOrig = supaFetch;
-async function supaFetch(path, opts={}, _tentativa=1){
+async function _supaFetchRaw(path, opts={}, _tentativa=1, _texto=false){
   const TIMEOUT_MS = 35000; // 35s — aguenta cold start do Supabase
   const {_quiet=false, prefer, headers:extraHeaders, ...restOpts} = opts;
 
@@ -57973,6 +57975,7 @@ async function supaFetch(path, opts={}, _tentativa=1){
       const err = await res.text();
       throw new Error('Supabase: '+err+' [query: '+path.slice(0,120)+']');
     }
+    if(_texto) return res.text();
     return res.json().catch(()=>null);
   }catch(e){
     if(e.name==='AbortError'){
@@ -57981,7 +57984,7 @@ async function supaFetch(path, opts={}, _tentativa=1){
         console.warn('[supaFetch] Timeout na tentativa 1 — retentando:', path.slice(0,80));
         clearTimeout(tid);
         // finally já chama _loadingHide() — não chamar aqui para evitar duplo decremento
-        return supaFetch(path, opts, 2);
+        return _supaFetchRaw(path, opts, 2, _texto);
       }
       _supaRegistrarFalha(path, restOpts, 'Timeout na query');
       throw new Error('Timeout na query: '+path.slice(0,120));
@@ -57992,6 +57995,67 @@ async function supaFetch(path, opts={}, _tentativa=1){
     clearTimeout(tid);
     if(!_quiet && !_supaLoadingQuiet) _loadingHide();
   }
+}
+// ── Cache curto + união de leituras iguais (v4.89.400, 2026-12-02) ─────────────────────────────────
+// O projeto fica em Oregon (EUA): cada chamada custa ~400 ms de ida e volta. (1) Leituras (GET) IGUAIS feitas ao
+// mesmo tempo viram UMA só chamada. (2) Tabelas de cadastro que quase não mudam (rotas, veiculos,
+// manutencoes_frota, feriados e algumas chaves de configuracoes) ficam em memória por 60 s. Qualquer escrita
+// (POST/PATCH/DELETE/rpc) feita por ESTE navegador invalida a tabela na hora; escrita de OUTRO usuário aparece em
+// até 60 s. Cada chamador recebe sua própria cópia (JSON.parse do texto), então mudar o resultado no lugar é seguro.
+const _SUPA_TTL_MS = 60000;
+const _SUPA_CACHE_TABELAS = new Set(['rotas','veiculos','manutencoes_frota','feriados']);
+const _SUPA_CACHE_CFG = /^configuracoes\?chave=(?:eq|like)\.(?:perfil_override_|perfil_custom_|config_unidades|painel_vendas_unidades_ativas|cargas_pendentes_ver_valor|fdsas_responsaveis)/;
+const _supaCacheMem = new Map();   // chave -> {ts, txt, tab}
+const _supaEmVoo = new Map();      // chave -> Promise<texto>
+const _supaGenTab = {};            // tabela -> contador de escritas
+let _supaGenGlobal = 0;            // escrita por rpc (pode mexer em qualquer tabela)
+function _supaTabelaDe(path){ return String(path||'').split('?')[0]; }
+function _supaGenAtual(tab){ return _supaGenGlobal+'.'+(_supaGenTab[tab]||0); }
+function _supaInvalidar(tab){
+  if(tab.indexOf('rpc/')===0){ _supaGenGlobal++; _supaCacheMem.clear(); return; }
+  _supaGenTab[tab] = (_supaGenTab[tab]||0)+1;
+  for(const [k,v] of _supaCacheMem){ if(v.tab===tab) _supaCacheMem.delete(k); }
+}
+function _supaTtl(path, tab){
+  if(_SUPA_CACHE_TABELAS.has(tab)) return _SUPA_TTL_MS;
+  if(tab==='configuracoes' && _SUPA_CACHE_CFG.test(path)) return _SUPA_TTL_MS;
+  return 0;
+}
+function _supaParse(txt){ try{ return JSON.parse(txt); }catch(_){ return null; } }
+window._supaCacheLimpar = function(){ _supaCacheMem.clear(); _supaEmVoo.clear(); _supaGenGlobal++; };
+async function supaFetch(path, opts={}, _tentativa=1){
+  const o = opts || {};
+  const metodo = String(o.method || 'GET').toUpperCase();
+  const tab = _supaTabelaDe(path);
+  if(metodo !== 'GET'){
+    // escrita: invalida antes (leitura nova não junta com a antiga) e depois (leitura que começou durante a escrita não vai pro cache)
+    _supaInvalidar(tab);
+    try{ return await _supaFetchRaw(path, o, _tentativa); }
+    finally{ _supaInvalidar(tab); }
+  }
+  if(o.body || o.signal) return _supaFetchRaw(path, o, _tentativa);
+  const gen = _supaGenAtual(tab);
+  const chave = gen+'|'+path+'|'+(o.prefer||'')+'|'+(o.headers?JSON.stringify(o.headers):'');
+  const ttl = _supaTtl(path, tab);
+  if(ttl){
+    const c = _supaCacheMem.get(chave);
+    if(c){
+      if(Date.now()-c.ts < ttl) return _supaParse(c.txt);
+      _supaCacheMem.delete(chave);
+    }
+  }
+  let p = _supaEmVoo.get(chave);
+  if(!p){
+    p = _supaFetchRaw(path, o, _tentativa, true).then(txt=>{
+      if(ttl && gen===_supaGenAtual(tab)){
+        if(_supaCacheMem.size > 300) _supaCacheMem.clear();
+        _supaCacheMem.set(chave, {ts:Date.now(), txt, tab});
+      }
+      return txt;
+    }).finally(()=>{ if(_supaEmVoo.get(chave)===p) _supaEmVoo.delete(chave); });
+    _supaEmVoo.set(chave, p);
+  }
+  return _supaParse(await p);
 }
 // ────────────────────────────────────────────────────────
 
@@ -66678,11 +66742,10 @@ async function _tvCarregarPrioridade(undSelTV){
 
     // 1) pedidos dos clientes prioridade (janela curta, sem cancelados)
     let peds = [];
-    for(const fatia of _tvPrioFatiar(codigos, 40)){
+    (await Promise.all(_tvPrioFatiar(codigos, 40).map(fatia=>{
       const inQ = fatia.map(c=>`"${encodeURIComponent(c)}"`).join(',');
-      const r = await supaFetch(`pedidos_info_erp?codigo_cliente=in.(${inQ})&data_pedido=gte.${desde}&situacao=neq.CA${undQ}&select=pedido,unidade_erp,situacao,cliente,codigo_cliente,carga_erp,data_pedido&order=data_pedido.asc&limit=1000`);
-      peds = peds.concat(r||[]);
-    }
+      return supaFetch(`pedidos_info_erp?codigo_cliente=in.(${inQ})&data_pedido=gte.${desde}&situacao=neq.CA${undQ}&select=pedido,unidade_erp,situacao,cliente,codigo_cliente,carga_erp,data_pedido&order=data_pedido.asc&limit=1000`);
+    }))).forEach(r=>{ peds = peds.concat(r||[]); });
 
     // 2) carga de cada pedido da unidade 1 (a do ERP; se ainda não veio, a lançada no Cronos)
     const cargaPorPedido = {};
@@ -66692,22 +66755,24 @@ async function _tvCarregarPrioridade(undSelTV){
       const c = (p.carga_erp==null ? '' : String(p.carga_erp).trim());
       if(c) cargaPorPedido[p.pedido] = c; else semCargaErp.push(p.pedido);
     });
-    for(const fatia of _tvPrioFatiar([...new Set(semCargaErp)], 150)){
-      const r = await supaFetch(`base_data?pedido=in.(${fatia.join(',')})&select=pedido,carga&order=criado_em.desc`);
+    (await Promise.all(_tvPrioFatiar([...new Set(semCargaErp)], 150).map(fatia=>
+      supaFetch(`base_data?pedido=in.(${fatia.join(',')})&select=pedido,carga&order=criado_em.desc`)
+    ))).forEach(r=>{
       (r||[]).forEach(b=>{ if(b.carga!=null && cargaPorPedido[b.pedido]==null) cargaPorPedido[b.pedido] = String(b.carga); });
-    }
+    });
 
     // 3) status de cada carga no Cronos (só unidade 1; a mais recente de cada número)
     const demPorCarga = {};
-    for(const fatia of _tvPrioFatiar([...new Set(Object.values(cargaPorPedido))], 150)){
-      const r = await supaFetch(`demandas_rota?carga=in.(${fatia.join(',')})&select=carga,rota,status,unidade,criado_em&order=criado_em.desc`);
+    (await Promise.all(_tvPrioFatiar([...new Set(Object.values(cargaPorPedido))], 150).map(fatia=>
+      supaFetch(`demandas_rota?carga=in.(${fatia.join(',')})&select=carga,rota,status,unidade,criado_em&order=criado_em.desc`)
+    ))).forEach(r=>{
       (r||[]).forEach(d=>{
         const u = String(d.unidade||'').trim();
         if(u && !u.startsWith('1')) return;
         const k = String(d.carga);
         if(!demPorCarga[k]) demPorCarga[k] = d;
       });
-    }
+    });
 
     // 4) etapa de cada pedido e agrupamento por cliente + carga + etapa
     const grupos = {};
