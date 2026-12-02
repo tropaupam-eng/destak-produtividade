@@ -23,6 +23,7 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ## 2026-12-02, Gabriel: página nova "Checklist 5S" (somente leitura, só admin) — 1ª entrega, versão NÃO publicada
 Onde: `index.html`: item de menu `checklist5s` (logo abaixo de "Aderência à conferência"), `#page-checklist5s`, ligação no `showPage` e funções `carregarChecklist5S` / `renderChecklist5S` / `_c5sCalc` / `_c5sBuscar` / `_c5sDemo` (bloco "Checklist 5S", antes do `showPage`). Por quê: integrar o site Checklist 5S (checklist5s-destak.netlify.app) ao Cronos; decisões do Gabriel: o Cronos só LÊ do 5S, mostra notas por área e por senso + lista de avaliações + comentários, atualiza ao abrir a página (botão Atualizar), visível só para admin/gestor (o item não entra em nenhum perfil padrão, então só o admin o vê no menu; a função recusa quem não for admin/gestor).
+Visual igual ao do site 5S (pedido do Gabriel): radar dos 5 sensos (real x meta 80%) e "Resultado por área" em barras com ranking, marca da meta e etiqueta SEM AUTOAVALIAÇÃO / SEM AUDITORIA (`_c5sRadar`, `_c5sIcone`).
 Regra da nota (a oficial do 5S): nota da área = média das auditorias do período; sem autoavaliação no ciclo = 0%; com autoavaliação e sem auditoria = "sem auditoria" e sai da média; nota geral = média das áreas contando os zeros; meta 80%.
 Fonte dos dados: Edge Function `api-5s` (AINDA NÃO EXISTE). Enquanto não existir a página mostra aviso; com `?c5s=demo` no endereço usa dados de exemplo (nada é gravado, nenhuma chamada ao 5S).
 Nada mudou no banco. Nenhuma credencial do 5S está no app.
