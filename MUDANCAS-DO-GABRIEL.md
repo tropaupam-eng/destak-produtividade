@@ -21,6 +21,15 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-02, Gabriel: CME: "Motorista acionou a CME às" no Novo chamado (início real da ocorrência) — v4.89.406
+Onde: `index.html`, `cmeNovoChamado` (campo novo, com a hora de agora, que pode voltar até 12 h), `_cmeCampoAcionouHtml`, `_cmeLerAcionou`, `cmeAcionouMudou`, `cmeSalvarNovo` (valida e grava) e o cartão (linha "Motorista acionou ... · Aberto ..."). Se a hora ficar mais de 15 min antes da abertura, aparece e passa a ser obrigatório um campo de justificativa curta. Migração: bloco 1.3 do `supabase/migrations/20261202_cme_confiabilidade.sql` (colunas `cme_chamados.motorista_acionou_em` timestamptz e `motorista_acionou_obs` text).
+Por quê: dá para medir o tempo de reação da CME (`aberto_em - motorista_acionou_em`); hoje só se sabe a hora em que o operador clicou.
+Compatibilidade: o campo só aparece depois que o SQL for rodado; antes disso o "Novo chamado" fica igual ao de hoje. Chamados antigos ficam com as colunas vazias.
+Como desfazer: reverter este commit; no banco, o SQL inverso está no fim do bloco 1.3.
+Pendente/risco: a hora do campo vem do navegador e da digitação do operador (por isso a justificativa acima de 15 min); o fuso usado é o da Bahia (-03:00).
+Banco: nenhuma linha alterada.
+
+
 ## 2026-12-02, Gabriel: CME: "sem prazo" passa a ser vazio (não mais 10080 nem 10 min) e "Retorno atrasado" só conta etapa com prazo — v4.89.405
 Onde: `index.html`, bloco CME: `_cmePrazoMin` (devolve minutos ou `null`), `_cmeVenceEm`, `_cmePrazoInfo`, `_cmeAtrasado`, `cmeAtualizarPrazos`, novos `_cmePrazoGrava`, `_cmeLerPrazoCampo`, `_cmeMigOk`; campos de prazo de "Novo chamado" (modo Outro), "Encaminhar" e "Prazo" do modo livre agora vêm VAZIOS e opcionais (antes 10 min); passos do Padrão sem prazo oficial gravam vazio (antes 10080). Só M11 (10 e 20 min) e M13 (15 min) têm prazo. Cartão sem prazo mostra "· sem prazo" e não tem cronômetro. Migração: bloco 1.2 do arquivo `supabase/migrations/20261202_cme_confiabilidade.sql` (permite `prazo_min` vazio e tira o valor padrão).
 Compatibilidade: valores antigos NÃO foram alterados; 10080 continua sendo lido como "sem prazo", e chamados antigos com prazo 10 seguem contando atraso. Enquanto o SQL não for rodado, a tela ainda grava 10080 para "sem prazo" (detecta pela coluna `cme_setores.local`, que o item 1.4 cria).

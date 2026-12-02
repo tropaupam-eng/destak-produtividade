@@ -10570,7 +10570,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.405';
+const APP_VERSION = '4.89.406';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -21390,7 +21390,7 @@ function _cmeCardHtml(c){
       '</div>' +
       '<div class="cme-l2">' + info.join(' · ') + '</div>' +
       '<div class="cme-l3">' + (aberto ? _cmeAcionarHtml(c) : 'Encerrado ' + _cmeFmt(c.encerrado_em) + (c.encerrado_por ? ' por ' + escapeHtml(c.encerrado_por) : '')) + '</div>' +
-      '<div class="cme-l4">Aberto ' + _cmeFmt(c.aberto_em) + (aberto ? ' (há ' + _cmeHa(c.aberto_em) + ')' + (_cmePrazoMin(c) != null ? ' · prazo de retorno ' + _cmePrazoMin(c) + ' min' : ' · sem prazo') : '') + (c.motivo_cod ? '' : ' · ' + t.length + (t.length === 1 ? ' tentativa' : ' tentativas') + ' no total') + ' · última atividade ' + _cmeFmt(ultAtivEm) + '</div>' +
+      '<div class="cme-l4">' + (c.motorista_acionou_em ? 'Motorista acionou ' + _cmeFmt(c.motorista_acionou_em) + (c.motorista_acionou_obs ? ' (' + escapeHtml(c.motorista_acionou_obs) + ')' : '') + ' · ' : '') + 'Aberto ' + _cmeFmt(c.aberto_em) + (aberto ? ' (há ' + _cmeHa(c.aberto_em) + ')' + (_cmePrazoMin(c) != null ? ' · prazo de retorno ' + _cmePrazoMin(c) + ' min' : ' · sem prazo') : '') + (c.motivo_cod ? '' : ' · ' + t.length + (t.length === 1 ? ' tentativa' : ' tentativas') + ' no total') + ' · última atividade ' + _cmeFmt(ultAtivEm) + '</div>' +
     '</div>';
   if(exp) h += _cmeDetalheHtml(c, t);
   return h + '</div>';
@@ -21776,6 +21776,7 @@ async function cmeNovoChamado(){
     '<label>Nº do pedido *<input class="cme-in" id="cme-n-ped" inputmode="numeric" onblur="cmeBuscarPedido()" placeholder="Ex.: 12345"></label>' +
     '<label class="cme-full">Motivo * <span class="cme-mut">(Padrão de Gestão CME)</span><select class="cme-in" id="cme-n-mot" onchange="cmeMotivoMudou()">' + motOpts + '</select></label>' +
     '<div class="cme-full cme-mut" id="cme-n-quando"></div>' +
+    (_cmeMigOk() ? _cmeCampoAcionouHtml() : '') +
     '<div class="cme-full" id="cme-n-livre" style="display:none"><div class="cme-form">' +
       '<label>Setor a acionar *<select class="cme-in" id="cme-n-setor" onchange="cmeMostrarResp()">' + setOpts + '</select></label>' +
       '<label>Prazo para o retorno (min) <span class="cme-mut">opcional</span><input class="cme-in" id="cme-n-prazo" type="number" min="1" max="10079" placeholder="sem prazo"></label>' +
@@ -21784,6 +21785,36 @@ async function cmeNovoChamado(){
     '<label class="cme-full">Descrição do problema<textarea class="cme-in" id="cme-n-desc" rows="3" placeholder="O que aconteceu"></textarea></label>' +
     '<div class="cme-full cme-acoes"><button class="cme-btn" onclick="cmeFecharModal()">Cancelar</button><button class="cme-btn pri" onclick="cmeSalvarNovo()">Abrir chamado</button></div></div>');
   document.getElementById('cme-n-ped')?.focus();
+}
+// ── "Motorista acionou a CME às" (hora real do início da ocorrência) ──
+// Vem preenchido com a hora de agora e pode voltar até 12 h. Se ficar mais de 15 min antes da abertura, pede uma justificativa curta.
+const _CME_ACION_MAX_MIN = 12 * 60;   // quanto dá para voltar
+const _CME_ACION_JUSTIF_MIN = 15;     // acima disso pede justificativa
+// "AAAA-MM-DDTHH:MM" no horário da Bahia (valor de <input type="datetime-local">)
+const _cmeLocalInput = ms => new Date(ms).toLocaleString('sv-SE', { timeZone:'America/Bahia' }).replace(' ', 'T').slice(0, 16);
+function _cmeCampoAcionouHtml(){
+  const agora = Date.now();
+  return '<label class="cme-full">Motorista acionou a CME às * <span class="cme-mut">(pode voltar até 12 h; mude se o motorista ligou antes)</span>' +
+    '<input class="cme-in cm-data" type="datetime-local" id="cme-n-acion" value="' + _cmeLocalInput(agora) + '" min="' + _cmeLocalInput(agora - _CME_ACION_MAX_MIN * 60000) + '" max="' + _cmeLocalInput(agora) + '" onchange="cmeAcionouMudou()" oninput="cmeAcionouMudou()"></label>' +
+    '<label class="cme-full" id="cme-n-acion-obs-box" style="display:none">Por que o chamado só foi aberto agora? * <span class="cme-mut">(o motorista acionou há mais de ' + _CME_ACION_JUSTIF_MIN + ' min)</span>' +
+    '<input class="cme-in" id="cme-n-acion-obs" maxlength="200" placeholder="Ex.: linha ocupada, registrei depois"></label>';
+}
+// Lê o campo: { iso, minutosAtras } | { erro } | null (campo não existe = SQL ainda não rodado)
+function _cmeLerAcionou(){
+  const el = document.getElementById('cme-n-acion');
+  if(!el) return null;
+  if(!el.value) return { erro:'Informe a hora em que o motorista acionou a CME' };
+  const t = new Date(el.value + ':00-03:00').getTime();
+  if(isNaN(t)) return { erro:'Hora em que o motorista acionou a CME inválida' };
+  const atras = (Date.now() - t) / 60000;
+  if(atras < -1) return { erro:'A hora em que o motorista acionou não pode ser no futuro' };
+  if(atras > _CME_ACION_MAX_MIN) return { erro:'O motorista acionou há mais de 12 h: confira a hora' };
+  return { iso:new Date(t).toISOString(), minutosAtras:Math.max(0, atras) };
+}
+function cmeAcionouMudou(){
+  const a = _cmeLerAcionou();
+  const box = document.getElementById('cme-n-acion-obs-box');
+  if(box) box.style.display = (a && a.iso && a.minutosAtras > _CME_ACION_JUSTIF_MIN) ? '' : 'none';
 }
 function cmeMotivoMudou(){
   const cod = document.getElementById('cme-n-mot')?.value || '';
@@ -21840,6 +21871,10 @@ async function cmeSalvarNovo(){
     const desc = (document.getElementById('cme-n-desc')?.value || '').trim();
     if(!pedido){ showToast('Informe o número do pedido', 'warning'); return; }
     if(!cod){ showToast('Escolha o motivo do chamado', 'warning'); return; }
+    const acion = _cmeLerAcionou();
+    if(acion && acion.erro){ showToast(acion.erro, 'warning'); document.getElementById('cme-n-acion')?.focus(); return; }
+    const acionObs = (document.getElementById('cme-n-acion-obs')?.value || '').trim();
+    if(acion && acion.minutosAtras > _CME_ACION_JUSTIF_MIN && !acionObs){ showToast('Escreva por que o chamado só foi aberto agora', 'warning'); document.getElementById('cme-n-acion-obs')?.focus(); return; }
     if(!_CME.novo?.buscou) await cmeBuscarPedido();
     const n = _CME.novo || {};
     const agora = new Date().toISOString();
@@ -21861,7 +21896,8 @@ async function cmeSalvarNovo(){
     }
     const r = await supaFetch('cme_chamados', { method:'POST', body: JSON.stringify({
       origem:'manual', pedido, carga:n.carga ?? null, rota:n.rota || null, cliente:n.cliente || null, motorista:n.motorista || null, veiculo:n.veiculo || null,
-      descricao: desc || null, aberto_por: _cmeUsuario(), aberto_em: agora, ...body }) });
+      descricao: desc || null, aberto_por: _cmeUsuario(), aberto_em: agora, ...body,
+      ...(acion ? { motorista_acionou_em: acion.iso, motorista_acionou_obs: (acion.minutosAtras > _CME_ACION_JUSTIF_MIN ? acionObs : null) } : {}) }) });
     const novoId = r?.[0]?.id;
     // 1ª etapa do chamado — sem ela _cmeEtapaAtiva() não acha nada e o prazo/checklist não funcionam.
     if(novoId) await supaFetch('cme_etapas', { method:'POST', body: JSON.stringify({

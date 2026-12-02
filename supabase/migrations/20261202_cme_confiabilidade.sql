@@ -80,5 +80,17 @@ ALTER TABLE public.cme_etapas   ALTER COLUMN prazo_min DROP DEFAULT;
 -- Para desfazer só este bloco: ALTER TABLE public.cme_chamados ALTER COLUMN prazo_min SET DEFAULT 10; (e idem em cme_etapas);
 --   o NOT NULL só pode voltar se não houver linha vazia.
 
+-- ═══════════════════════════════════════════════════════════════════════════
+-- 1.3 Hora em que o motorista acionou a CME (início real da ocorrência)
+-- ═══════════════════════════════════════════════════════════════════════════
+-- Duas colunas NOVAS e opcionais. Chamados antigos ficam com elas vazias.
+--   motorista_acionou_em  : hora em que o motorista ligou/acionou a CME (a CME informa; pode voltar até 12 h)
+--   motorista_acionou_obs : justificativa curta, obrigatória na tela quando a diferença para a abertura passa de 15 min
+-- Tempo de reação da CME = aberto_em - motorista_acionou_em.
+ALTER TABLE public.cme_chamados
+  ADD COLUMN IF NOT EXISTS motorista_acionou_em  timestamptz,
+  ADD COLUMN IF NOT EXISTS motorista_acionou_obs text;
+-- Para desfazer só este bloco: ALTER TABLE public.cme_chamados DROP COLUMN motorista_acionou_em, DROP COLUMN motorista_acionou_obs;
+
 -- Faz a API REST enxergar tudo na hora (o Supabase costuma recarregar sozinho; isto só garante).
 NOTIFY pgrst, 'reload schema';
