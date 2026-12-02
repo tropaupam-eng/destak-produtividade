@@ -67,5 +67,18 @@ CREATE TRIGGER cme_hora_servidor BEFORE INSERT ON public.cme_tentativas
 --   DROP TRIGGER cme_hora_servidor ON public.cme_tentativas;
 --   DROP FUNCTION public.cme_hora_servidor_chamado(); DROP FUNCTION public.cme_hora_servidor_etapa(); DROP FUNCTION public.cme_hora_servidor_tentativa();
 
+-- ═══════════════════════════════════════════════════════════════════════════
+-- 1.2 "Sem prazo" passa a ser VAZIO (null) em vez de 10080 / 10 minutos
+-- ═══════════════════════════════════════════════════════════════════════════
+-- Só permite gravar vazio em prazo_min (não muda nenhum valor que já esteja gravado).
+-- Os 10080 antigos continuam no banco; a tela e as views tratam 10080 como "sem prazo".
+ALTER TABLE public.cme_chamados ALTER COLUMN prazo_min DROP NOT NULL;
+ALTER TABLE public.cme_etapas   ALTER COLUMN prazo_min DROP NOT NULL;
+-- Se algum prazo_min tiver valor padrão (ex.: 10), tire para que um chamado novo nasça sem prazo quando ninguém definir:
+ALTER TABLE public.cme_chamados ALTER COLUMN prazo_min DROP DEFAULT;
+ALTER TABLE public.cme_etapas   ALTER COLUMN prazo_min DROP DEFAULT;
+-- Para desfazer só este bloco: ALTER TABLE public.cme_chamados ALTER COLUMN prazo_min SET DEFAULT 10; (e idem em cme_etapas);
+--   o NOT NULL só pode voltar se não houver linha vazia.
+
 -- Faz a API REST enxergar tudo na hora (o Supabase costuma recarregar sozinho; isto só garante).
 NOTIFY pgrst, 'reload schema';

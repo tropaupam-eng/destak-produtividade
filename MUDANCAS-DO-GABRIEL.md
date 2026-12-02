@@ -21,6 +21,14 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-02, Gabriel: CME: "sem prazo" passa a ser vazio (não mais 10080 nem 10 min) e "Retorno atrasado" só conta etapa com prazo — v4.89.405
+Onde: `index.html`, bloco CME: `_cmePrazoMin` (devolve minutos ou `null`), `_cmeVenceEm`, `_cmePrazoInfo`, `_cmeAtrasado`, `cmeAtualizarPrazos`, novos `_cmePrazoGrava`, `_cmeLerPrazoCampo`, `_cmeMigOk`; campos de prazo de "Novo chamado" (modo Outro), "Encaminhar" e "Prazo" do modo livre agora vêm VAZIOS e opcionais (antes 10 min); passos do Padrão sem prazo oficial gravam vazio (antes 10080). Só M11 (10 e 20 min) e M13 (15 min) têm prazo. Cartão sem prazo mostra "· sem prazo" e não tem cronômetro. Migração: bloco 1.2 do arquivo `supabase/migrations/20261202_cme_confiabilidade.sql` (permite `prazo_min` vazio e tira o valor padrão).
+Compatibilidade: valores antigos NÃO foram alterados; 10080 continua sendo lido como "sem prazo", e chamados antigos com prazo 10 seguem contando atraso. Enquanto o SQL não for rodado, a tela ainda grava 10080 para "sem prazo" (detecta pela coluna `cme_setores.local`, que o item 1.4 cria).
+Como desfazer: reverter este commit; no banco, o SQL inverso está no fim do bloco 1.2.
+Pendente/risco: os 2 chamados livres que já existem com prazo de 10 min continuam podendo ficar "atrasados" (é o dado original). A conversão dos 10080 antigos para vazio será feita só em view (Fase 3), nunca no dado.
+Banco: nenhuma linha alterada.
+
+
 ## 2026-12-02, Gabriel: CME: horários passam a ser gravados pelo servidor (migração, sem mudar a tela) — v4.89.404
 Onde: arquivo NOVO `supabase/migrations/20261202_cme_confiabilidade.sql` (bloco 1.1): valor padrão `now()` em `cme_chamados.aberto_em`, `cme_etapas.iniciado_em`, `cme_tentativas.tentativa_em` e três gatilhos (`cme_hora_servidor`) que, ao criar o registro ou ao encerrar (`encerrado_em` passando de vazio para preenchido), trocam o horário mandado pelo navegador pelo `now()` do banco. Por quê: hoje o horário gravado é o relógio do PC do operador; com o relógio errado, o tempo de cada setor sai errado.
 O código da tela NÃO mudou nesta etapa (ela continua mandando o horário do navegador; o gatilho o substitui depois que o SQL for rodado). Nenhum dado existente é alterado.

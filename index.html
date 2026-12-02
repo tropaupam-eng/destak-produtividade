@@ -10570,7 +10570,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.404';
+const APP_VERSION = '4.89.405';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -21143,8 +21143,21 @@ function _cmeHa(dt){
 // o registro da 1ª etapa, mantidos por compatibilidade com dados antigos.
 const _CME_PRAZO_PADRAO = 10;
 const _cmeEtapaAtiva = c => { const l = _CME.etapas[c.id]; return (l && l.length) ? l[l.length-1] : null; };
-const _cmePrazoMin = c => { const et = _cmeEtapaAtiva(c); const v = et ? et.prazo_min : c.prazo_min; return (Number(v) > 0 ? Number(v) : _CME_PRAZO_PADRAO); };
-const _cmeVenceEm = c => { const et = _cmeEtapaAtiva(c); const base = et ? et.iniciado_em : c.aberto_em; return new Date(base).getTime() + _cmePrazoMin(c) * 60000; };
+// Prazo da etapa atual em minutos, ou null = SEM PRAZO (passo sem prazo oficial no Padrão ou campo deixado vazio).
+// 10080 (7 dias) é o jeito antigo de dizer "sem prazo" (gravado antes de 2026-12-02): continua valendo como sem prazo, sem mexer no dado.
+const _cmePrazoMin = c => { const et = _cmeEtapaAtiva(c); const v = Number(et ? et.prazo_min : c.prazo_min); return (v > 0 && v < 10080) ? v : null; };
+const _cmeVenceEm = c => { const p = _cmePrazoMin(c); if(p == null) return null; const et = _cmeEtapaAtiva(c); const base = et ? et.iniciado_em : c.aberto_em; return new Date(base).getTime() + p * 60000; };
+// O SQL da migração 20261202 já foi rodado? (a coluna cme_setores.local só existe depois dele). Se não, "sem prazo" ainda é gravado como 10080,
+// porque antes da migração a coluna prazo_min pode não aceitar vazio.
+const _cmeMigOk = () => (_CME.setores || []).some(x => 'local' in x);
+const _cmePrazoGrava = v => (Number(v) > 0 ? Number(v) : (_cmeMigOk() ? null : 10080));
+// Lê um campo de prazo opcional: vazio = sem prazo (null); preenchido tem que estar entre 1 e 10079. Devolve undefined se for inválido.
+function _cmeLerPrazoCampo(id){
+  const t = (document.getElementById(id)?.value || '').trim();
+  if(!t) return null;
+  const v = parseInt(t, 10);
+  return (v >= 1 && v < 10080) ? v : undefined;
+}
 function _cmeDur(ms, arredondaCima){
   const m = Math.max(0, arredondaCima ? Math.ceil(ms/60000) : Math.floor(ms/60000));
   if(m < 1) return 'menos de 1 min';
@@ -21154,16 +21167,19 @@ function _cmeDur(ms, arredondaCima){
   return Math.floor(h/24) + ' dias';
 }
 function _cmePrazoInfo(c){
-  const r = _cmeVenceEm(c) - Date.now();
+  const venc = _cmeVenceEm(c);
+  if(venc == null) return null;
+  const r = venc - Date.now();
   if(r >= 0) return { cls: r <= 120000 ? 'warn' : 'ok', txt: 'Retorno em ' + _cmeDur(r, true) };
   return { cls:'late', txt:'Retorno atrasado há ' + _cmeDur(-r, false) };
 }
-const _cmeAtrasado = c => _cmeEhAberto(c) && _cmeVenceEm(c) < Date.now();
+const _cmeAtrasado = c => { const v = _cmeVenceEm(c); return _cmeEhAberto(c) && v != null && v < Date.now(); };
 function cmeAtualizarPrazos(){
   document.querySelectorAll('#page-cme .cme-prazo[data-id]').forEach(el => {
     const c = _CME.chamados.find(x => x.id === el.dataset.id);
     if(!c || !_cmeEhAberto(c)) return;
     const p = _cmePrazoInfo(c);
+    if(!p) return;
     el.className = 'cme-pill cme-prazo ' + p.cls;
     el.textContent = p.txt;
   });
@@ -21369,12 +21385,12 @@ function _cmeCardHtml(c){
         (c.cliente ? '<span class="cme-cli">' + escapeHtml(c.cliente) + '</span>' : '') +
         '<span class="cme-pill" style="background:' + st.bg + ';color:' + st.c + '">' + st.t + '</span>' +
         (aberto ? '<span class="cme-pill cme-pend" title="Setor que ainda precisa dar a devolutiva deste chamado">Aguardando devolutiva: ' + escapeHtml(_cmeSetorLabel(c.setor)) + '</span>' : '<span class="cme-pill cme-setor">' + escapeHtml(_cmeSetorLabel(c.setor)) + '</span>') +
-        (aberto && _cmePrazoMin(c) < 10080 ? (() => { const p = _cmePrazoInfo(c); return '<span class="cme-pill cme-prazo ' + p.cls + '" data-id="' + c.id + '" title="Prazo de ' + _cmePrazoMin(c) + ' min para o setor dar a devolutiva ao CME, contado desde que o chamado chegou nesse setor">' + p.txt + '</span>'; })() : '') +
+        (aberto && _cmePrazoMin(c) != null ? (() => { const p = _cmePrazoInfo(c); return '<span class="cme-pill cme-prazo ' + p.cls + '" data-id="' + c.id + '" title="Prazo de ' + _cmePrazoMin(c) + ' min para o setor dar a devolutiva ao CME, contado desde que o chamado chegou nesse setor">' + p.txt + '</span>'; })() : '') +
         (parado ? '<span class="cme-pill" style="background:#dc2626;color:#fff">Parado há ' + _cmeHa(ultAtivEm) + '</span>' : '') +
       '</div>' +
       '<div class="cme-l2">' + info.join(' · ') + '</div>' +
       '<div class="cme-l3">' + (aberto ? _cmeAcionarHtml(c) : 'Encerrado ' + _cmeFmt(c.encerrado_em) + (c.encerrado_por ? ' por ' + escapeHtml(c.encerrado_por) : '')) + '</div>' +
-      '<div class="cme-l4">Aberto ' + _cmeFmt(c.aberto_em) + (aberto ? ' (há ' + _cmeHa(c.aberto_em) + ')' + (_cmePrazoMin(c) < 10080 ? ' · prazo de retorno ' + _cmePrazoMin(c) + ' min' : '') : '') + (c.motivo_cod ? '' : ' · ' + t.length + (t.length === 1 ? ' tentativa' : ' tentativas') + ' no total') + ' · última atividade ' + _cmeFmt(ultAtivEm) + '</div>' +
+      '<div class="cme-l4">Aberto ' + _cmeFmt(c.aberto_em) + (aberto ? ' (há ' + _cmeHa(c.aberto_em) + ')' + (_cmePrazoMin(c) != null ? ' · prazo de retorno ' + _cmePrazoMin(c) + ' min' : ' · sem prazo') : '') + (c.motivo_cod ? '' : ' · ' + t.length + (t.length === 1 ? ' tentativa' : ' tentativas') + ' no total') + ' · última atividade ' + _cmeFmt(ultAtivEm) + '</div>' +
     '</div>';
   if(exp) h += _cmeDetalheHtml(c, t);
   return h + '</div>';
@@ -21596,7 +21612,7 @@ async function _cmeAvancarFluxoScript(id, opcaoIdx, nota){
     const novoSetor = ([].concat(proxPasso?.contato || [])[0]) || proxPasso?.quem || c.setor;
     await supaFetch('cme_etapas', { method:'POST', body: JSON.stringify({
       chamado_id:id, numero_sequencia:novoNumero, setor:novoSetor, fluxo:novoFluxo,
-      iniciado_em:agora, iniciado_por:_cmeUsuario(), prazo_min: proxPasso?.prazo || 10080 }) });
+      iniciado_em:agora, iniciado_por:_cmeUsuario(), prazo_min: _cmePrazoGrava(proxPasso?.prazo) }) });
     await supaFetch('cme_chamados?id=eq.' + id, { method:'PATCH', body: JSON.stringify({ setor:novoSetor, status:'aberto' }) });
     showToast(novoFluxo === 'DEV' && novoNumero === 1 ? 'Chamado seguiu para o Fluxo de Devolução' : 'Etapa concluída', 'success');
   }
@@ -21624,7 +21640,7 @@ function _cmeDetalheHtmlLivre(c, t){
     const canalOpts = Object.keys(_CME_CANAIS).map(k => '<option value="' + k + '">' + _CME_CANAIS[k] + '</option>').join('');
     const resOpts = ['sem_resposta','em_andamento','setor_vai_resolver','recusado'].map(k => '<option value="' + k + '">' + _CME_RES[k].t + '</option>').join('');
     h += '<div class="cme-sec"><div class="cme-lab">Prazo para o retorno do setor atual (' + escapeHtml(_cmeSetorLabel(c.setor)) + ')</div><div class="cme-prazo-ed">' +
-      '<input class="cme-in" id="cme-p-min" type="number" min="1" max="10080" value="' + _cmePrazoMin(c) + '"> <span>minutos, contados desde que chegou nesse setor (vence ' + _cmeFmt(_cmeVenceEm(c)) + ')</span>' +
+      '<input class="cme-in" id="cme-p-min" type="number" min="1" max="10079" placeholder="sem prazo" value="' + (_cmePrazoMin(c) ?? '') + '"> <span>minutos, contados desde que chegou nesse setor' + (_cmeVenceEm(c) != null ? ' (vence ' + _cmeFmt(_cmeVenceEm(c)) + ')' : ' — vazio = sem prazo (não marca atraso)') + '</span>' +
       '<button class="cme-btn" onclick="cmeSalvarPrazo(\'' + c.id + '\')">Salvar prazo</button></div></div>';
     h += '<div class="cme-sec"><div class="cme-lab">Registrar nova tentativa</div><div class="cme-form">' +
       '<label>Falou com<input class="cme-in" id="cme-t-contato" value="' + escapeHtml(s?.responsavel || '') + '" placeholder="Nome de quem atendeu"></label>' +
@@ -21636,7 +21652,7 @@ function _cmeDetalheHtmlLivre(c, t){
       .map(s2 => '<option value="' + s2 + '">' + MOTIVO_DEVOLUCAO_SETOR_LABEL[s2] + '</option>').join('');
     h += '<div class="cme-sec"><div class="cme-lab">Encaminhar para outro setor</div><div class="cme-form">' +
       '<label>Novo setor<select class="cme-in" id="cme-enc-setor"><option value="">Selecione...</option>' + setOpts + '</select></label>' +
-      '<label>Prazo do novo setor (min)<input class="cme-in" id="cme-enc-prazo" type="number" min="1" max="10080" value="' + _CME_PRAZO_PADRAO + '"></label>' +
+      '<label>Prazo do novo setor (min) <span class="cme-mut">opcional</span><input class="cme-in" id="cme-enc-prazo" type="number" min="1" max="10079" placeholder="sem prazo"></label>' +
       '<label class="cme-full">O que foi passado para o outro setor *<textarea class="cme-in" id="cme-enc-obs" rows="2" placeholder="Ex.: Comercial confirmou o desconto, falta o Armazém liberar a troca"></textarea></label>' +
       '<button class="cme-btn" onclick="cmeEncaminhar(\'' + c.id + '\')">Encaminhar</button></div></div>';
     h += '<div class="cme-sec"><div class="cme-lab">Encerrar chamado</div><div class="cme-form">' +
@@ -21678,14 +21694,14 @@ async function cmeSalvarPrazo(id){
   await _cmeAcao(async () => {
     const c = _CME.chamados.find(x => x.id === id);
     if(!c || !_cmeEhAberto(c)) return;
-    const v = parseInt(document.getElementById('cme-p-min')?.value, 10);
-    if(!(v >= 1 && v <= 10080)){ showToast('Informe o prazo em minutos (de 1 a 10080)', 'warning'); return; }
+    const v = _cmeLerPrazoCampo('cme-p-min');
+    if(v === undefined){ showToast('Informe o prazo em minutos (de 1 a 10079) ou deixe vazio para ficar sem prazo', 'warning'); return; }
     // Prazo é por etapa (setor atual) desde o encaminhamento entre setores —
     // ver comentário em _cmeEtapaAtiva.
     const etapa = _cmeEtapaAtiva(c);
-    if(etapa) await supaFetch('cme_etapas?id=eq.' + etapa.id, { method:'PATCH', body: JSON.stringify({ prazo_min: v }) });
-    else await supaFetch('cme_chamados?id=eq.' + id, { method:'PATCH', body: JSON.stringify({ prazo_min: v }) });
-    showToast('Prazo de retorno: ' + v + ' min', 'success');
+    if(etapa) await supaFetch('cme_etapas?id=eq.' + etapa.id, { method:'PATCH', body: JSON.stringify({ prazo_min: _cmePrazoGrava(v) }) });
+    else await supaFetch('cme_chamados?id=eq.' + id, { method:'PATCH', body: JSON.stringify({ prazo_min: _cmePrazoGrava(v) }) });
+    showToast(v == null ? 'Etapa sem prazo' : 'Prazo de retorno: ' + v + ' min', 'success');
     await cmeCarregar(); cmeRender();
   });
 }
@@ -21724,8 +21740,8 @@ async function cmeEncaminhar(id){
     const novoSetor = document.getElementById('cme-enc-setor')?.value || '';
     if(!novoSetor){ showToast('Escolha o setor para encaminhar', 'warning'); return; }
     if(novoSetor === c.setor){ showToast('Esse já é o setor atual do chamado', 'warning'); return; }
-    const prazo = parseInt(document.getElementById('cme-enc-prazo')?.value, 10);
-    if(!(prazo >= 1 && prazo <= 10080)){ showToast('Informe o prazo do novo setor em minutos (de 1 a 10080)', 'warning'); return; }
+    const prazo = _cmeLerPrazoCampo('cme-enc-prazo');
+    if(prazo === undefined){ showToast('Prazo do novo setor: de 1 a 10079 minutos, ou deixe vazio para ficar sem prazo', 'warning'); return; }
     const obs = (document.getElementById('cme-enc-obs')?.value || '').trim();
     if(!obs){ showToast('Escreva o que foi passado para o outro setor', 'warning'); document.getElementById('cme-enc-obs')?.focus(); return; }
     const atual = _cmeEtapaAtiva(c);
@@ -21733,7 +21749,7 @@ async function cmeEncaminhar(id){
     if(atual) await supaFetch('cme_etapas?id=eq.' + atual.id, { method:'PATCH', body: JSON.stringify({ encerrado_em:agora, encaminhado_para:novoSetor, observacao_saida:obs }) });
     await supaFetch('cme_etapas', { method:'POST', body: JSON.stringify({
       chamado_id:id, numero_sequencia:(atual?.numero_sequencia || 0) + 1, setor:novoSetor,
-      iniciado_em:agora, iniciado_por:_cmeUsuario(), prazo_min:prazo }) });
+      iniciado_em:agora, iniciado_por:_cmeUsuario(), prazo_min:_cmePrazoGrava(prazo) }) });
     // Volta pra "aberto" (sem tentativa ainda nesse setor novo), mesmo que o setor anterior já tivesse em_tratativa
     await supaFetch('cme_chamados?id=eq.' + id, { method:'PATCH', body: JSON.stringify({ setor:novoSetor, status:'aberto' }) });
     showToast('Chamado encaminhado para ' + _cmeSetorLabel(novoSetor), 'success');
@@ -21762,7 +21778,7 @@ async function cmeNovoChamado(){
     '<div class="cme-full cme-mut" id="cme-n-quando"></div>' +
     '<div class="cme-full" id="cme-n-livre" style="display:none"><div class="cme-form">' +
       '<label>Setor a acionar *<select class="cme-in" id="cme-n-setor" onchange="cmeMostrarResp()">' + setOpts + '</select></label>' +
-      '<label>Prazo para o retorno (min)<input class="cme-in" id="cme-n-prazo" type="number" min="1" max="10080" value="' + _CME_PRAZO_PADRAO + '"></label>' +
+      '<label>Prazo para o retorno (min) <span class="cme-mut">opcional</span><input class="cme-in" id="cme-n-prazo" type="number" min="1" max="10079" placeholder="sem prazo"></label>' +
     '</div></div>' +
     '<div class="cme-full cme-mut" id="cme-n-info"></div>' +
     '<label class="cme-full">Descrição do problema<textarea class="cme-in" id="cme-n-desc" rows="3" placeholder="O que aconteceu"></textarea></label>' +
@@ -21831,17 +21847,17 @@ async function cmeSalvarNovo(){
     if(cod === 'OUTRO'){
       const setor = document.getElementById('cme-n-setor')?.value || '';
       if(!setor){ showToast('Escolha o setor a acionar', 'warning'); return; }
-      const prazo = parseInt(document.getElementById('cme-n-prazo')?.value, 10);
-      if(!(prazo >= 1 && prazo <= 10080)){ showToast('Informe o prazo do retorno em minutos (de 1 a 10080)', 'warning'); return; }
-      body = { motivo_id:null, motivo_nome:'Outro (fora do padrão)', motivo_cod:null, setor, prazo_min: prazo };
-      etapaExtra = { numero_sequencia:1, setor, fluxo:null, prazo_min: prazo };
+      const prazo = _cmeLerPrazoCampo('cme-n-prazo');
+      if(prazo === undefined){ showToast('Prazo do retorno: de 1 a 10079 minutos, ou deixe vazio para ficar sem prazo', 'warning'); return; }
+      body = { motivo_id:null, motivo_nome:'Outro (fora do padrão)', motivo_cod:null, setor, prazo_min: _cmePrazoGrava(prazo) };
+      etapaExtra = { numero_sequencia:1, setor, fluxo:null, prazo_min: _cmePrazoGrava(prazo) };
     } else {
       const f = _CME_FLUXOS[cod];
       if(!f){ showToast('Motivo inválido', 'warning'); return; }
       const passo = f.passos[f.inicio];
       const setor = ([].concat(passo?.contato || [])[0]) || passo?.quem || 'cme';
-      body = { motivo_id:null, motivo_nome:f.label, motivo_cod:cod, setor, prazo_min: passo?.prazo || 10080 };
-      etapaExtra = { numero_sequencia: f.inicio, setor, fluxo:null, prazo_min: passo?.prazo || 10080 };
+      body = { motivo_id:null, motivo_nome:f.label, motivo_cod:cod, setor, prazo_min: _cmePrazoGrava(passo?.prazo) };
+      etapaExtra = { numero_sequencia: f.inicio, setor, fluxo:null, prazo_min: _cmePrazoGrava(passo?.prazo) };
     }
     const r = await supaFetch('cme_chamados', { method:'POST', body: JSON.stringify({
       origem:'manual', pedido, carga:n.carga ?? null, rota:n.rota || null, cliente:n.cliente || null, motorista:n.motorista || null, veiculo:n.veiculo || null,
