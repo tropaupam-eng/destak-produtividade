@@ -1,0 +1,71 @@
+-- CME: dados mais confiáveis para medir o tempo de cada setor (Fase 1).
+-- Pedido do Gabriel, 2026-12-02. Quem roda é o Daniel (ou quem tem acesso ao SQL Editor do Supabase).
+--
+-- SÓ ADICIONA (colunas, gatilhos e valores padrão). NÃO apaga nem altera nenhum dado existente,
+-- e é seguro rodar mais de uma vez (IF NOT EXISTS / CREATE OR REPLACE / DROP TRIGGER IF EXISTS do próprio gatilho).
+-- RLS: NÃO é ativado (ligar RLS já zerou dados duas vezes em produção).
+-- Enquanto este arquivo NÃO for rodado, o Cronos continua funcionando como antes: a tela só usa as colunas novas
+-- depois de ver que elas existem.
+--
+-- Cada bloco abaixo é de um item da tarefa; os itens seguintes (1.2, 1.3, 1.4) acrescentam blocos neste mesmo arquivo.
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- 1.1 Horários gravados pelo SERVIDOR (relógio do banco), não pelo computador do operador
+-- ═══════════════════════════════════════════════════════════════════════════
+-- Hoje a tela manda new Date() do navegador em aberto_em / iniciado_em / encerrado_em. Se o relógio do PC estiver
+-- errado, o horário gravado fica errado. Os gatilhos abaixo ignoram o horário que o navegador mandar e gravam o do banco:
+--   • ao CRIAR um chamado / etapa / tentativa: a hora de abertura/início/tentativa é now();
+--   • ao ENCERRAR (encerrado_em passa de vazio para preenchido): a hora é now().
+-- Reabrir (encerrado_em voltando a vazio) continua como está. Horários que já estão gravados NÃO são tocados.
+
+ALTER TABLE public.cme_chamados   ALTER COLUMN aberto_em    SET DEFAULT now();
+ALTER TABLE public.cme_etapas     ALTER COLUMN iniciado_em  SET DEFAULT now();
+ALTER TABLE public.cme_tentativas ALTER COLUMN tentativa_em SET DEFAULT now();
+
+CREATE OR REPLACE FUNCTION public.cme_hora_servidor_chamado() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    NEW.aberto_em := now();
+  ELSE
+    NEW.aberto_em := OLD.aberto_em;  -- a abertura nunca muda depois de gravada
+    IF NEW.encerrado_em IS NOT NULL AND OLD.encerrado_em IS NULL THEN NEW.encerrado_em := now(); END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE OR REPLACE FUNCTION public.cme_hora_servidor_etapa() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    NEW.iniciado_em := now();
+  ELSE
+    NEW.iniciado_em := OLD.iniciado_em;  -- o início nunca muda depois de gravado
+    IF NEW.encerrado_em IS NOT NULL AND OLD.encerrado_em IS NULL THEN NEW.encerrado_em := now(); END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE OR REPLACE FUNCTION public.cme_hora_servidor_tentativa() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN NEW.tentativa_em := now(); END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS cme_hora_servidor ON public.cme_chamados;
+CREATE TRIGGER cme_hora_servidor BEFORE INSERT OR UPDATE ON public.cme_chamados
+  FOR EACH ROW EXECUTE FUNCTION public.cme_hora_servidor_chamado();
+
+DROP TRIGGER IF EXISTS cme_hora_servidor ON public.cme_etapas;
+CREATE TRIGGER cme_hora_servidor BEFORE INSERT OR UPDATE ON public.cme_etapas
+  FOR EACH ROW EXECUTE FUNCTION public.cme_hora_servidor_etapa();
+
+DROP TRIGGER IF EXISTS cme_hora_servidor ON public.cme_tentativas;
+CREATE TRIGGER cme_hora_servidor BEFORE INSERT ON public.cme_tentativas
+  FOR EACH ROW EXECUTE FUNCTION public.cme_hora_servidor_tentativa();
+
+-- Para desfazer só este bloco:
+--   DROP TRIGGER cme_hora_servidor ON public.cme_chamados;  DROP TRIGGER cme_hora_servidor ON public.cme_etapas;
+--   DROP TRIGGER cme_hora_servidor ON public.cme_tentativas;
+--   DROP FUNCTION public.cme_hora_servidor_chamado(); DROP FUNCTION public.cme_hora_servidor_etapa(); DROP FUNCTION public.cme_hora_servidor_tentativa();
+
+-- Faz a API REST enxergar tudo na hora (o Supabase costuma recarregar sozinho; isto só garante).
+NOTIFY pgrst, 'reload schema';

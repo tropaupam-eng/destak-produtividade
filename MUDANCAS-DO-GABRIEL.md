@@ -21,6 +21,15 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-02, Gabriel: CME: horários passam a ser gravados pelo servidor (migração, sem mudar a tela) — v4.89.404
+Onde: arquivo NOVO `supabase/migrations/20261202_cme_confiabilidade.sql` (bloco 1.1): valor padrão `now()` em `cme_chamados.aberto_em`, `cme_etapas.iniciado_em`, `cme_tentativas.tentativa_em` e três gatilhos (`cme_hora_servidor`) que, ao criar o registro ou ao encerrar (`encerrado_em` passando de vazio para preenchido), trocam o horário mandado pelo navegador pelo `now()` do banco. Por quê: hoje o horário gravado é o relógio do PC do operador; com o relógio errado, o tempo de cada setor sai errado.
+O código da tela NÃO mudou nesta etapa (ela continua mandando o horário do navegador; o gatilho o substitui depois que o SQL for rodado). Nenhum dado existente é alterado.
+Quem roda o SQL: Daniel (SQL Editor do Supabase). NÃO foi rodado em produção. Os blocos 1.2, 1.3 e 1.4 entram no mesmo arquivo nos próximos commits.
+Como desfazer: reverter este commit e, se o SQL já tiver sido rodado, rodar os `DROP TRIGGER`/`DROP FUNCTION` listados no fim do bloco 1.1 do arquivo (as colunas seguem com `default now()`, o que é inofensivo).
+Pendente/risco: o gatilho também sobrescreve horários mandados de propósito (ex.: importar histórico); para importar, desligar o gatilho antes. A tela ainda calcula atraso com o relógio do PC (`Date.now()`), então um PC com relógio errado ainda vê o cronômetro errado, mesmo com os horários gravados certos.
+Banco: nenhuma linha alterada; só valor padrão de 3 colunas + 3 gatilhos (quando o SQL for rodado).
+
+
 ## 2026-12-02, Gabriel: Erro Conferente: cartões lisos e da mesma cor, sem a barra lateral e sem o fundo avermelhado — v4.89.403
 Onde: `index.html`, página Erro Conferente (`#page-erro-conferente`): um bloco `<style>` novo, no começo da página, que vale só para ela: `.kpi-card` e `.fk-box` ficam com `background:var(--bg-card2)`, borda `var(--border)` (inclusive a linha do topo dos 3 cartões de resumo, que tinha vermelho/amarelo/cinza) e sem a barra lateral (`::before` oculto). Pedido do Gabriel: "tire as laterais e o fundo vermelho, deixe da mesma cor" (o visual veio do "padrão único" de cartões de 25/11, que ele não pediu).
 Só visual, só nesta página; as outras telas seguem no padrão novo; gráficos, números e filtros não mudaram. Os 8 cartões ficam idênticos (conferido no navegador local).
