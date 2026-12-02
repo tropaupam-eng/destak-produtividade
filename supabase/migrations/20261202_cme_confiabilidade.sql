@@ -92,5 +92,25 @@ ALTER TABLE public.cme_chamados
   ADD COLUMN IF NOT EXISTS motorista_acionou_obs text;
 -- Para desfazer só este bloco: ALTER TABLE public.cme_chamados DROP COLUMN motorista_acionou_em, DROP COLUMN motorista_acionou_obs;
 
+-- ═══════════════════════════════════════════════════════════════════════════
+-- 1.4 Onde cada setor atua (CD / ROTA / APOIO / CME) e tipo de espera de cada etapa
+-- ═══════════════════════════════════════════════════════════════════════════
+-- cme_setores.local   : onde o setor atua. Editável na janela Setores do CME. Aceita vazio.
+-- cme_etapas.tipo_espera : SETOR (área trabalhando), CLIENTE (esperando o cliente; não conta para nenhum setor) ou CME (passo da própria CME).
+--   Etapas antigas ficam vazias (as views tratam vazio como SETOR). Só colunas novas, nada existente é apagado.
+ALTER TABLE public.cme_setores
+  ADD COLUMN IF NOT EXISTS local text CHECK (local IN ('CD', 'ROTA', 'APOIO', 'CME'));
+ALTER TABLE public.cme_etapas
+  ADD COLUMN IF NOT EXISTS tipo_espera text CHECK (tipo_espera IN ('SETOR', 'CLIENTE', 'CME'));
+
+-- Valores iniciais (só preenche quem ainda está vazio; nunca sobrescreve uma escolha já feita):
+UPDATE public.cme_setores SET local = 'CD'
+  WHERE local IS NULL AND setor IN ('armazem', 'cftv', 'fiscal', 'sup_seguros', 'aux_devolucao', 'distribuicao');
+UPDATE public.cme_setores SET local = 'APOIO'
+  WHERE local IS NULL AND setor IN ('comercial', 'financeiro', 'vendedor', 'andersson');
+-- logistica, mercado e qualidade ficam SEM local de propósito (o pedido não os cita): escolher na janela Setores.
+-- Motorista, Cliente (ROTA) e CME (CME) não são linhas desta tabela: a tela usa esse padrão direto.
+-- Para desfazer só este bloco: ALTER TABLE public.cme_setores DROP COLUMN local; ALTER TABLE public.cme_etapas DROP COLUMN tipo_espera;
+
 -- Faz a API REST enxergar tudo na hora (o Supabase costuma recarregar sozinho; isto só garante).
 NOTIFY pgrst, 'reload schema';

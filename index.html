@@ -10570,7 +10570,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.406';
+const APP_VERSION = '4.89.407';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -21051,9 +21051,9 @@ const _CME_FLUXOS = {
     6:{ quem:'cme', oque:'Repassar ao motorista a forma de pagamento correta', next:'FIM' },
   }},
   M11: { label:'M11 – Demora do cliente no recebimento', quando:'O cliente demora para receber a mercadoria no PDV.', inicio:1, passos:{
-    1:{ quem:'motorista', oque:'Aguardar 10 minutos no PDV', prazo:10, next:2 },
+    1:{ quem:'motorista', oque:'Aguardar 10 minutos no PDV', prazo:10, espera:'CLIENTE', next:2 },
     2:{ quem:'cme', contato:'vendedor', oque:'Entrar em contato com o vendedor para falar com o cliente', next:3 },
-    3:{ quem:'motorista', oque:'Aguardar a tratativa do vendedor', prazo:20, next:4 },
+    3:{ quem:'motorista', oque:'Aguardar a tratativa do vendedor', prazo:20, espera:'CLIENTE', next:4 },
     4:{ quem:'cme', oque:'Houve retorno do vendedor?', tipo:'decisao', opcoes:[{label:'Sim, houve retorno',next:5},{label:'Não houve retorno',next:6}] },
     5:{ quem:'motorista', oque:'Realizar a entrega', next:'FIM' },
     6:{ quem:'cme', contato:'distribuicao', oque:'Solicitar permissão do Supervisor de Distribuição para seguir com a entrega', next:7 },
@@ -21068,7 +21068,7 @@ const _CME_FLUXOS = {
   M13: { label:'M13 – PDV fechado', quando:'O motorista chega e o PDV está fechado.', inicio:2, passos:{
     1:{ quem:'motorista', oque:'Comunicar à CME que o PDV está fechado', next:2 },
     2:{ quem:'cme', contato:'vendedor', oque:'Entrar em contato com o vendedor para informar que o cliente está fechado', next:3 },
-    3:{ quem:'motorista', oque:'Aguardar a tratativa do vendedor', prazo:15, next:4 },
+    3:{ quem:'motorista', oque:'Aguardar a tratativa do vendedor', prazo:15, espera:'CLIENTE', next:4 },
     4:{ quem:'cme', oque:'O cliente atendeu?', tipo:'decisao', opcoes:[{label:'Sim, atendeu',next:5},{label:'Não atendeu',next:6}] },
     5:{ quem:'motorista', oque:'Realizar a entrega', next:'FIM' },
     6:{ quem:'motorista', oque:'Seguir com a entrega (próxima parada)', next:7 },
@@ -21147,6 +21147,19 @@ const _cmeEtapaAtiva = c => { const l = _CME.etapas[c.id]; return (l && l.length
 // 10080 (7 dias) é o jeito antigo de dizer "sem prazo" (gravado antes de 2026-12-02): continua valendo como sem prazo, sem mexer no dado.
 const _cmePrazoMin = c => { const et = _cmeEtapaAtiva(c); const v = Number(et ? et.prazo_min : c.prazo_min); return (v > 0 && v < 10080) ? v : null; };
 const _cmeVenceEm = c => { const p = _cmePrazoMin(c); if(p == null) return null; const et = _cmeEtapaAtiva(c); const base = et ? et.iniciado_em : c.aberto_em; return new Date(base).getTime() + p * 60000; };
+// Onde o setor atua (para somar o tempo separado em CD / rota / apoio / CME). O valor do cadastro (botão Setores) manda;
+// quando o setor não tem valor, vale este padrão (só os setores citados no pedido; os outros ficam sem local até alguém escolher).
+const _CME_LOCAIS = { CD:'CD (dentro do galpão)', ROTA:'Rota', APOIO:'Apoio', CME:'CME' };
+const _CME_LOCAL_PADRAO = {
+  armazem:'CD', cftv:'CD', fiscal:'CD', sup_seguros:'CD', aux_devolucao:'CD', distribuicao:'CD',
+  motorista:'ROTA', cliente:'ROTA',
+  comercial:'APOIO', financeiro:'APOIO', vendedor:'APOIO', andersson:'APOIO',
+  cme:'CME',
+};
+const _cmeLocalDe = k => _CME.setores.find(x => x.setor === k)?.local || _CME_LOCAL_PADRAO[k] || null;
+// Tipo de espera da etapa: CLIENTE = a CME/motorista esperam o cliente (não conta para nenhum setor); CME = passo da própria CME; SETOR = o resto.
+const _cmeTipoEspera = passo => passo?.espera === 'CLIENTE' ? 'CLIENTE' : (passo?.quem === 'cme' ? 'CME' : 'SETOR');
+const _cmeEtapaTipo = () => _cmeMigOk();
 // O SQL da migração 20261202 já foi rodado? (a coluna cme_setores.local só existe depois dele). Se não, "sem prazo" ainda é gravado como 10080,
 // porque antes da migração a coluna prazo_min pode não aceitar vazio.
 const _cmeMigOk = () => (_CME.setores || []).some(x => 'local' in x);
@@ -21561,6 +21574,7 @@ function _cmePassoAtivoHtml(c, e, passo){
         (s?.responsavel || s?.contato ? ': ' + escapeHtml([s.responsavel, s.contato].filter(Boolean).join(' · ')) : ' — contato não cadastrado (botão Setores)') + '</div>';
     }).join('');
   }
+  if(passo.espera === 'CLIENTE') h += '<div class="cme-mut" style="margin-bottom:6px"><b>Espera do cliente:</b> esse tempo não conta para nenhum setor.</div>';
   if(passo.prazo){
     const venceEm = new Date(e.iniciado_em).getTime() + passo.prazo * 60000;
     const r = venceEm - Date.now();
@@ -21612,7 +21626,8 @@ async function _cmeAvancarFluxoScript(id, opcaoIdx, nota){
     const novoSetor = ([].concat(proxPasso?.contato || [])[0]) || proxPasso?.quem || c.setor;
     await supaFetch('cme_etapas', { method:'POST', body: JSON.stringify({
       chamado_id:id, numero_sequencia:novoNumero, setor:novoSetor, fluxo:novoFluxo,
-      iniciado_em:agora, iniciado_por:_cmeUsuario(), prazo_min: _cmePrazoGrava(proxPasso?.prazo) }) });
+      iniciado_em:agora, iniciado_por:_cmeUsuario(), prazo_min: _cmePrazoGrava(proxPasso?.prazo),
+      ...(_cmeEtapaTipo() ? { tipo_espera:_cmeTipoEspera(proxPasso) } : {}) }) });
     await supaFetch('cme_chamados?id=eq.' + id, { method:'PATCH', body: JSON.stringify({ setor:novoSetor, status:'aberto' }) });
     showToast(novoFluxo === 'DEV' && novoNumero === 1 ? 'Chamado seguiu para o Fluxo de Devolução' : 'Etapa concluída', 'success');
   }
@@ -21749,7 +21764,8 @@ async function cmeEncaminhar(id){
     if(atual) await supaFetch('cme_etapas?id=eq.' + atual.id, { method:'PATCH', body: JSON.stringify({ encerrado_em:agora, encaminhado_para:novoSetor, observacao_saida:obs }) });
     await supaFetch('cme_etapas', { method:'POST', body: JSON.stringify({
       chamado_id:id, numero_sequencia:(atual?.numero_sequencia || 0) + 1, setor:novoSetor,
-      iniciado_em:agora, iniciado_por:_cmeUsuario(), prazo_min:_cmePrazoGrava(prazo) }) });
+      iniciado_em:agora, iniciado_por:_cmeUsuario(), prazo_min:_cmePrazoGrava(prazo),
+      ...(_cmeEtapaTipo() ? { tipo_espera:'SETOR' } : {}) }) });
     // Volta pra "aberto" (sem tentativa ainda nesse setor novo), mesmo que o setor anterior já tivesse em_tratativa
     await supaFetch('cme_chamados?id=eq.' + id, { method:'PATCH', body: JSON.stringify({ setor:novoSetor, status:'aberto' }) });
     showToast('Chamado encaminhado para ' + _cmeSetorLabel(novoSetor), 'success');
@@ -21885,14 +21901,14 @@ async function cmeSalvarNovo(){
       const prazo = _cmeLerPrazoCampo('cme-n-prazo');
       if(prazo === undefined){ showToast('Prazo do retorno: de 1 a 10079 minutos, ou deixe vazio para ficar sem prazo', 'warning'); return; }
       body = { motivo_id:null, motivo_nome:'Outro (fora do padrão)', motivo_cod:null, setor, prazo_min: _cmePrazoGrava(prazo) };
-      etapaExtra = { numero_sequencia:1, setor, fluxo:null, prazo_min: _cmePrazoGrava(prazo) };
+      etapaExtra = { numero_sequencia:1, setor, fluxo:null, prazo_min: _cmePrazoGrava(prazo), ...(_cmeEtapaTipo() ? { tipo_espera:'SETOR' } : {}) };
     } else {
       const f = _CME_FLUXOS[cod];
       if(!f){ showToast('Motivo inválido', 'warning'); return; }
       const passo = f.passos[f.inicio];
       const setor = ([].concat(passo?.contato || [])[0]) || passo?.quem || 'cme';
       body = { motivo_id:null, motivo_nome:f.label, motivo_cod:cod, setor, prazo_min: _cmePrazoGrava(passo?.prazo) };
-      etapaExtra = { numero_sequencia: f.inicio, setor, fluxo:null, prazo_min: _cmePrazoGrava(passo?.prazo) };
+      etapaExtra = { numero_sequencia: f.inicio, setor, fluxo:null, prazo_min: _cmePrazoGrava(passo?.prazo), ...(_cmeEtapaTipo() ? { tipo_espera:_cmeTipoEspera(passo) } : {}) };
     }
     const r = await supaFetch('cme_chamados', { method:'POST', body: JSON.stringify({
       origem:'manual', pedido, carga:n.carga ?? null, rota:n.rota || null, cliente:n.cliente || null, motorista:n.motorista || null, veiculo:n.veiculo || null,
@@ -21909,10 +21925,16 @@ async function cmeSalvarNovo(){
   });
 }
 
+function _cmeLocalSelectHtml(s){
+  const atual = s.local || _CME_LOCAL_PADRAO[s.setor] || '';
+  return '<select class="cme-in" data-setor="' + s.setor + '" data-campo="local" title="Onde esse setor atua: dentro do CD, na rota, no apoio ou na CME">' +
+    '<option value=""' + (atual ? '' : ' selected') + '>Onde atua?</option>' +
+    Object.keys(_CME_LOCAIS).map(k => '<option value="' + k + '"' + (atual === k ? ' selected' : '') + '>' + _CME_LOCAIS[k] + '</option>').join('') + '</select>';
+}
 function cmeSetores(){
-  const linhas = _CME.setores.map(s => '<div class="cme-srow"><b>' + escapeHtml(s.rotulo) + '</b>' +
+  const linhas = _CME.setores.map(s => '<div class="cme-srow"' + (_cmeMigOk() ? ' style="grid-template-columns:110px 1fr 1fr 130px"' : '') + '><b>' + escapeHtml(s.rotulo) + '</b>' +
     '<input class="cme-in" data-setor="' + s.setor + '" data-campo="responsavel" value="' + escapeHtml(s.responsavel || '') + '" placeholder="Responsável">' +
-    '<input class="cme-in" data-setor="' + s.setor + '" data-campo="contato" value="' + escapeHtml(s.contato || '') + '" placeholder="Telefone / WhatsApp / ramal"></div>').join('');
+    '<input class="cme-in" data-setor="' + s.setor + '" data-campo="contato" value="' + escapeHtml(s.contato || '') + '" placeholder="Telefone / WhatsApp / ramal">' + (_cmeMigOk() ? _cmeLocalSelectHtml(s) : '') + '</div>').join('');
   _cmeModal('<h3>Quem acionar em cada setor</h3><div class="cme-mut" style="margin-bottom:10px">É esse responsável que aparece no chamado quando o setor é acionado.</div>' + linhas +
     '<div class="cme-acoes" style="margin-top:14px"><button class="cme-btn" onclick="cmeFecharModal()">Cancelar</button><button class="cme-btn pri" onclick="cmeSalvarSetores()">Salvar</button></div>');
 }
@@ -21921,7 +21943,9 @@ async function cmeSalvarSetores(){
     const mudou = {};
     document.querySelectorAll('#cme-modal [data-setor]').forEach(i => {
       const s = i.dataset.setor, v = i.value.trim() || null, atual = _cmeSetor(s) || {};
-      if((atual[i.dataset.campo] || null) !== v){ (mudou[s] = mudou[s] || {})[i.dataset.campo] = v; }
+      // "Onde atua" é comparado com o que a tela mostrava (valor do cadastro ou o padrão), para não gravar linhas que ninguém mexeu
+      const antes = i.dataset.campo === 'local' ? (atual.local || _CME_LOCAL_PADRAO[s] || null) : (atual[i.dataset.campo] || null);
+      if(antes !== v){ (mudou[s] = mudou[s] || {})[i.dataset.campo] = v; }
     });
     const quem = _cmeUsuario(), agora = new Date().toISOString();
     for(const s of Object.keys(mudou)){

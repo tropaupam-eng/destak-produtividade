@@ -21,6 +21,14 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-02, Gabriel: CME: "onde o setor atua" (CD / Rota / Apoio / CME) e tipo de espera de cada etapa — v4.89.407
+Onde: `index.html`, bloco CME: constantes `_CME_LOCAIS`, `_CME_LOCAL_PADRAO`, funções `_cmeLocalDe`, `_cmeTipoEspera`, `_cmeLocalSelectHtml`; janela Setores ganhou a coluna "Onde atua?" (lista CD / Rota / Apoio / CME) e `cmeSalvarSetores` grava `local` só nas linhas que mudaram; as 3 etapas do Padrão que são espera do cliente (M11 passos 1 e 3, M13 passo 3) ganharam `espera:'CLIENTE'` e mostram o aviso "Espera do cliente: esse tempo não conta para nenhum setor"; toda etapa nova grava `tipo_espera` (CLIENTE nessas, CME nos passos da própria CME, SETOR nos demais e no modo livre). Migração: bloco 1.4 do `supabase/migrations/20261202_cme_confiabilidade.sql` (colunas `cme_setores.local` e `cme_etapas.tipo_espera`, com valores iniciais só onde está vazio: CD = armazem, cftv, fiscal, sup_seguros, aux_devolucao, distribuicao; APOIO = comercial, financeiro, vendedor, andersson).
+Motorista, Cliente (Rota) e CME (CME) não são linhas de `cme_setores`: a tela usa esse padrão direto. Logística, Mercado e Qualidade ficam sem local até alguém escolher (o pedido não os cita).
+Compatibilidade: só aparece e só grava depois que o SQL for rodado; etapas antigas ficam com `tipo_espera` vazio (a análise deve tratar vazio como SETOR).
+Como desfazer: reverter este commit; no banco, o SQL inverso está no fim do bloco 1.4.
+Pendente/risco: a soma do tempo por CD / rota / apoio / CME / espera do cliente só sai quando as views da Fase 3 existirem (hoje os dados passam a ser gravados). Banco: nenhuma linha alterada pelo código; o SQL preenche `local` nas linhas de `cme_setores` ainda vazias.
+
+
 ## 2026-12-02, Gabriel: CME: "Motorista acionou a CME às" no Novo chamado (início real da ocorrência) — v4.89.406
 Onde: `index.html`, `cmeNovoChamado` (campo novo, com a hora de agora, que pode voltar até 12 h), `_cmeCampoAcionouHtml`, `_cmeLerAcionou`, `cmeAcionouMudou`, `cmeSalvarNovo` (valida e grava) e o cartão (linha "Motorista acionou ... · Aberto ..."). Se a hora ficar mais de 15 min antes da abertura, aparece e passa a ser obrigatório um campo de justificativa curta. Migração: bloco 1.3 do `supabase/migrations/20261202_cme_confiabilidade.sql` (colunas `cme_chamados.motorista_acionou_em` timestamptz e `motorista_acionou_obs` text).
 Por quê: dá para medir o tempo de reação da CME (`aberto_em - motorista_acionou_em`); hoje só se sabe a hora em que o operador clicou.
