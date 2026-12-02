@@ -21,6 +21,14 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-02, Gabriel: página nova "Checklist 5S" (somente leitura, só admin) — 1ª entrega, versão NÃO publicada
+Onde: `index.html`: item de menu `checklist5s` (logo abaixo de "Aderência à conferência"), `#page-checklist5s`, ligação no `showPage` e funções `carregarChecklist5S` / `renderChecklist5S` / `_c5sCalc` / `_c5sBuscar` / `_c5sDemo` (bloco "Checklist 5S", antes do `showPage`). Por quê: integrar o site Checklist 5S (checklist5s-destak.netlify.app) ao Cronos; decisões do Gabriel: o Cronos só LÊ do 5S, mostra notas por área e por senso + lista de avaliações + comentários, atualiza ao abrir a página (botão Atualizar), visível só para admin/gestor (o item não entra em nenhum perfil padrão, então só o admin o vê no menu; a função recusa quem não for admin/gestor).
+Regra da nota (a oficial do 5S): nota da área = média das auditorias do período; sem autoavaliação no ciclo = 0%; com autoavaliação e sem auditoria = "sem auditoria" e sai da média; nota geral = média das áreas contando os zeros; meta 80%.
+Fonte dos dados: Edge Function `api-5s` (AINDA NÃO EXISTE). Enquanto não existir a página mostra aviso; com `?c5s=demo` no endereço usa dados de exemplo (nada é gravado, nenhuma chamada ao 5S).
+Nada mudou no banco. Nenhuma credencial do 5S está no app.
+Como desfazer: `git revert` do commit desta mudança (ou apagar o item de menu, a página e o bloco "Checklist 5S").
+Pendente (com o Daniel, no painel): (1) no 5S, uma RPC nova só de leitura (ex.: `exportar_avaliacoes`, sem `photos`, com nome da área, períodos e meta); (2) no Supabase do Cronos, a Edge Function `api-5s` chamando essa RPC com a credencial guardada como SECRET, devolvendo `{meta, areas[{id,nome,unidade}], periodos[{tipo,inicio,fim}], avaliacoes[{id,created_at,user_role,user_name,user_auditor,user_galpao,score,cat_scores,obs}]}`. Só depois disso a página mostra notas reais. Falta também decidir se o perfil "gestor" deve ver (hoje não existe perfil com esse nome nos padrões).
+
 ## 2026-12-02, Gabriel: Erro Conferente: cartões lisos e da mesma cor, sem a barra lateral e sem o fundo avermelhado — v4.89.403
 Onde: `index.html`, página Erro Conferente (`#page-erro-conferente`): um bloco `<style>` novo, no começo da página, que vale só para ela: `.kpi-card` e `.fk-box` ficam com `background:var(--bg-card2)`, borda `var(--border)` (inclusive a linha do topo dos 3 cartões de resumo, que tinha vermelho/amarelo/cinza) e sem a barra lateral (`::before` oculto). Pedido do Gabriel: "tire as laterais e o fundo vermelho, deixe da mesma cor" (o visual veio do "padrão único" de cartões de 25/11, que ele não pediu).
 Só visual, só nesta página; as outras telas seguem no padrão novo; gráficos, números e filtros não mudaram. Os 8 cartões ficam idênticos (conferido no navegador local).

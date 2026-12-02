@@ -2141,6 +2141,9 @@ body.light-theme{
   <div class="sidebar-item" data-page="aderencia" data-perfil="admin,adm_armazem" onclick="showPage('aderencia',this)">
     <span class="si-icon" data-feather="user-check"></span><span class="si-label">Aderência à conferência</span>
   </div>
+  <div class="sidebar-item" data-page="checklist5s" data-perfil="admin,gestor" onclick="showPage('checklist5s',this)">
+    <span class="si-icon" data-feather="clipboard"></span><span class="si-label">Checklist 5S</span>
+  </div>
 
   <div class="sidebar-divider"></div>
   <div class="sidebar-section-label">Fiscal</div>
@@ -5960,6 +5963,19 @@ body.light-theme{
     </div>
   </div>
 
+</div></div>
+
+<!-- Página Checklist 5S (pedido do Gabriel, 2026-12-02): notas do site Checklist 5S, somente leitura -->
+<div class="page" id="page-checklist5s"><div class="container">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+    <h2 style="font-size:1.2rem;font-weight:800;color:var(--text-primary);display:flex;align-items:center;gap:8px"><span data-feather="clipboard" style="width:18px;height:18px"></span> Checklist 5S</h2>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <select id="c5s-periodo" onchange="renderChecklist5S()" style="background:var(--bg-card2);color:var(--text-primary);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:.78rem"></select>
+      <button onclick="carregarChecklist5S()" style="background:var(--bg-card2);color:var(--text-secondary);border:1px solid var(--border);border-radius:8px;padding:7px 12px;font-size:.78rem;cursor:pointer;font-weight:600"><span data-feather="refresh-cw" style="width:12px;height:12px;vertical-align:-2px"></span> Atualizar</button>
+    </div>
+  </div>
+  <p style="font-size:.78rem;color:var(--text-secondary);margin:0 0 12px;max-width:70ch">Notas do site Checklist 5S (somente leitura). Nota da área = média das auditorias do período; área sem autoavaliação no ciclo fica com 0%; área sem auditoria sai da média.</p>
+  <div id="c5s-conteudo"></div>
 </div></div>
 
 <!-- Página Aderência (pedido do Gabriel, 2026-11-04): vínculo do conferente e check de conferência por dia e por conferente, rotas externas -->
@@ -29444,6 +29460,94 @@ function showExpedicaoInterna(tab){
   _featherReplace();
 }
 
+// ══ Checklist 5S (Gabriel, 2026-12-02) — página SOMENTE LEITURA com as notas do site Checklist 5S ══
+// Fonte: Edge Function `api-5s` (a ser criada pelo Daniel; ela chama a RPC de leitura do 5S com a credencial guardada como segredo).
+// Enquanto a função não existe, a página avisa; com ?c5s=demo na URL usa dados de exemplo (nada é gravado em lugar nenhum).
+let _c5sDados = null;
+const _C5S_SENSOS = [['selecao','1S Seleção'],['organizacao','2S Organização'],['limpeza','3S Limpeza'],['conservacao','4S Padronização'],['autodisciplina','5S Autodisciplina']];
+function _c5sDia(iso){ try{ return new Date(iso).toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'}); }catch(e){ return String(iso||'').slice(0,10); } }
+function _c5sDemo(){
+  const areas=[{id:'central',nome:'Central',unidade:'juazeiro'},{id:'alho',nome:'Alho',unidade:'juazeiro'},{id:'doca',nome:'Doca',unidade:'juazeiro'},{id:'recebimento',nome:'Recebimento',unidade:'juazeiro'},{id:'deposito_azul',nome:'Depósito Azul',unidade:'petrolina'}];
+  const periodos=[{tipo:'autoavaliacao',inicio:'2026-11-16',fim:'2026-11-21'},{tipo:'auditoria',inicio:'2026-11-23',fim:'2026-11-28'}];
+  const mk=(area,role,dia,score,off,obs)=>({id:area+role+dia,created_at:dia+'T15:00:00Z',user_role:role,user_name:'Dono '+area,user_auditor:role==='auditor'?'Auditor A001':null,user_galpao:area,score:score,
+    cat_scores:{selecao:score+off,organizacao:score-off,limpeza:score+2,conservacao:score-3,autodisciplina:score},obs:obs||{}});
+  const av=[mk('central','colaborador','2026-11-18',90,3),mk('central','auditor','2026-11-25',84,4,{just_limpeza:'Piso com resíduos perto da porta.'}),
+    mk('alho','colaborador','2026-11-19',78,5),mk('alho','auditor','2026-11-26',72,6,{s2q2:'Etiquetas fora do padrão.'}),
+    mk('doca','colaborador','2026-11-20',88,2),mk('doca','auditor','2026-11-27',91,2),
+    mk('recebimento','auditor','2026-11-27',80,3),
+    mk('deposito_azul','colaborador','2026-11-20',85,2)];
+  return {meta:80,areas,periodos,avaliacoes:av,_demo:true};
+}
+// Regra oficial do 5S: nota da área = média das AUDITORIAS do período; sem autoavaliação no ciclo = 0%; com autoavaliação e sem auditoria = "sem auditoria" (fora da média)
+function _c5sCalc(d, per){
+  const ini=per.inicio, fim=per.fim;
+  const autos=(d.periodos||[]).filter(p=>p.tipo==='autoavaliacao'&&p.inicio<=ini).sort((a,b)=>a.inicio<b.inicio?1:-1);
+  const iniAuto=autos.length?autos[0].inicio:ini;
+  const noIntervalo=(a,de,ate)=>{const dia=_c5sDia(a.created_at);return dia>=de&&dia<=ate;};
+  const media=(arr,f)=>arr.length?arr.reduce((s,x)=>s+(Number(f(x))||0),0)/arr.length:0;
+  const linhas=(d.areas||[]).map(ar=>{
+    const dela=(d.avaliacoes||[]).filter(a=>a.user_galpao===ar.id);
+    const autosA=dela.filter(a=>a.user_role==='colaborador'&&noIntervalo(a,iniAuto,fim));
+    const audsA=dela.filter(a=>a.user_role==='auditor'&&noIntervalo(a,ini,fim));
+    let situacao, nota=null; const sensos={};
+    if(!autosA.length){ situacao='sem_auto'; nota=0; _C5S_SENSOS.forEach(([k])=>sensos[k]=0); }
+    else if(!audsA.length){ situacao='sem_auditoria'; }
+    else{ situacao='ok'; nota=media(audsA,a=>a.score); _C5S_SENSOS.forEach(([k])=>sensos[k]=media(audsA,a=>(a.cat_scores||{})[k])); }
+    return {area:ar,situacao,nota,sensos,nAuto:autosA.length,nAud:audsA.length};
+  });
+  const contam=linhas.filter(l=>l.nota!==null);
+  const mediaG=f=>contam.length?contam.reduce((s,l)=>s+f(l),0)/contam.length:null;
+  return {linhas,iniAuto,geral:mediaG(l=>l.nota),sensos:Object.fromEntries(_C5S_SENSOS.map(([k])=>[k,mediaG(l=>l.sensos[k])]))};
+}
+async function _c5sBuscar(){
+  if(new URLSearchParams(location.search).get('c5s')==='demo') return _c5sDemo();
+  const r=await fetch(SUPA_URL+'/functions/v1/api-5s',{headers:{'apikey':SUPA_KEY,'Authorization':'Bearer '+SUPA_KEY}});
+  if(!r.ok) throw new Error('A integração com o 5S ainda não está ligada (função api-5s indisponível, código '+r.status+').');
+  const j=await r.json();
+  if(j&&j.erro) throw new Error(j.erro);
+  return j;
+}
+function _c5sCor(v,meta){ return v===null||v===undefined?'var(--text-muted)':(v>=meta?'#22c55e':(v>=meta-10?'#f59e0b':'#ef4444')); }
+function _c5sPct(v){ return v===null||v===undefined||isNaN(v)?'—':Math.round(v)+'%'; }
+function _c5sBr(d){ return String(d||'').split('-').reverse().join('/'); }
+async function carregarChecklist5S(){
+  const box=document.getElementById('c5s-conteudo'); if(!box) return;
+  if(!['admin','gestor'].includes(USUARIO_LOGADO?.perfil)){ box.innerHTML='<p style="padding:24px;text-align:center;color:var(--text-muted)">Esta página é só para admin e gestores.</p>'; return; }
+  box.innerHTML='<p style="text-align:center;padding:30px;color:var(--text-muted)">Carregando...</p>';
+  try{ _c5sDados=await _c5sBuscar(); }
+  catch(e){ _c5sDados=null; box.innerHTML='<div style="padding:24px;text-align:center;color:var(--text-secondary);font-size:.85rem;max-width:60ch;margin:0 auto">'+escapeHtml(e.message||String(e))+'<br><br>Para ver a tela com dados de exemplo, abra o Cronos com <b>?c5s=demo</b> no final do endereço.</div>'; return; }
+  const sel=document.getElementById('c5s-periodo');
+  const auds=(_c5sDados.periodos||[]).filter(p=>p.tipo==='auditoria').sort((a,b)=>a.inicio<b.inicio?1:-1);
+  sel.innerHTML=auds.map((p,i)=>'<option value="'+i+'">Auditoria '+escapeHtml(_c5sBr(p.inicio))+' a '+escapeHtml(_c5sBr(p.fim))+'</option>').join('')||'<option value="">Sem período de auditoria</option>';
+  renderChecklist5S();
+}
+function renderChecklist5S(){
+  const box=document.getElementById('c5s-conteudo'); const d=_c5sDados; if(!box||!d) return;
+  const auds=(d.periodos||[]).filter(p=>p.tipo==='auditoria').sort((a,b)=>a.inicio<b.inicio?1:-1);
+  const per=auds[Number(document.getElementById('c5s-periodo').value)||0];
+  if(!per){ box.innerHTML='<p style="padding:24px;text-align:center;color:var(--text-muted)">Nenhum período de auditoria cadastrado no 5S.</p>'; return; }
+  const meta=Number(d.meta)||80, c=_c5sCalc(d,per);
+  const card=(t,v)=>'<div style="background:var(--bg-card2);border:1px solid var(--border);border-radius:10px;padding:10px 12px;min-width:120px;flex:1"><div style="font-size:.68rem;color:var(--text-muted);font-weight:700">'+t+'</div><div style="font-size:1.4rem;font-weight:800;color:'+_c5sCor(v,meta)+'">'+_c5sPct(v)+'</div></div>';
+  let h=(d._demo?'<div style="background:#f59e0b22;border:1px solid #f59e0b;border-radius:8px;padding:8px 12px;font-size:.78rem;margin-bottom:12px">Dados de EXEMPLO (modo demonstração). Não são notas reais.</div>':'');
+  h+='<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">'+card('Nota geral (meta '+meta+'%)',c.geral)+_C5S_SENSOS.map(([k,n])=>card(n,c.sensos[k])).join('')+'</div>';
+  h+='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:.8rem"><thead><tr style="text-align:left;color:var(--text-muted);font-size:.7rem"><th style="padding:6px">Área</th><th>Unidade</th><th>Nota</th>'+_C5S_SENSOS.map(([k,n])=>'<th>'+n.split(' ')[0]+'</th>').join('')+'<th>Situação</th></tr></thead><tbody>';
+  c.linhas.sort((a,b)=>(b.nota===null?-1:b.nota)-(a.nota===null?-1:a.nota)).forEach(l=>{
+    const sit=l.situacao==='ok'?l.nAud+' auditoria(s)':(l.situacao==='sem_auto'?'Sem autoavaliação (0%)':'Sem auditoria (fora da média)');
+    h+='<tr style="border-top:1px solid var(--border)"><td style="padding:7px 6px;font-weight:700">'+escapeHtml(l.area.nome)+'</td><td>'+escapeHtml(l.area.unidade==='petrolina'?'Petrolina':'CD Juazeiro')+'</td><td style="font-weight:800;color:'+_c5sCor(l.nota,meta)+'">'+_c5sPct(l.nota)+'</td>'
+      +_C5S_SENSOS.map(([k])=>'<td style="color:'+_c5sCor(l.nota===null?null:l.sensos[k],meta)+'">'+(l.nota===null?'—':_c5sPct(l.sensos[k]))+'</td>').join('')+'<td style="color:var(--text-secondary)">'+sit+'</td></tr>';
+  });
+  h+='</tbody></table></div>';
+  // avaliações do ciclo (autoavaliação + auditoria) e comentários
+  const nomeArea=id=>((d.areas||[]).find(a=>a.id===id)||{}).nome||id;
+  const lista=(d.avaliacoes||[]).filter(a=>{const dia=_c5sDia(a.created_at);return dia>=c.iniAuto&&dia<=per.fim;}).sort((a,b)=>a.created_at<b.created_at?1:-1);
+  h+='<h3 style="font-size:.95rem;margin:20px 0 8px">Avaliações e comentários</h3>';
+  h+=lista.length?lista.map(a=>{
+    const o=a.obs||{}; const coment=Object.keys(o).filter(k=>o[k]).map(k=>'<li><span style="color:var(--text-muted)">'+escapeHtml(k.replace('just_','Justificativa ').replace(/^s(\d)q(\d+)$/,'Pergunta $1.$2'))+':</span> '+escapeHtml(o[k])+'</li>').join('');
+    return '<div style="background:var(--bg-card2);border:1px solid var(--border);border-radius:10px;padding:9px 12px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:.8rem"><b>'+escapeHtml(nomeArea(a.user_galpao))+'</b><span style="color:var(--text-secondary)">'+(a.user_role==='auditor'?'Auditoria':'Autoavaliação')+' · '+escapeHtml(_c5sBr(_c5sDia(a.created_at)))+' · '+escapeHtml(a.user_role==='auditor'?(a.user_auditor||''):(a.user_name||''))+'</span><b style="color:'+_c5sCor(Number(a.score),meta)+'">'+_c5sPct(Number(a.score))+'</b></div>'+(coment?'<ul style="margin:6px 0 0 16px;padding:0;font-size:.76rem;color:var(--text-primary)">'+coment+'</ul>':'')+'</div>';
+  }).join(''):'<p style="color:var(--text-muted);font-size:.8rem">Nenhuma avaliação no período.</p>';
+  box.innerHTML=h;
+}
+
 function showPage(name,tab){
   // "Expedição Interna" não é uma página própria — é a Expedição de sempre
   // com o filtro RI travado (ver showExpedicaoInterna). Redireciona aqui pra
@@ -29500,6 +29604,7 @@ function showPage(name,tab){
   },'ocorrencias');
   else if(name==='cme') safe(()=>cmeAbrirPagina(),'cme');
   else if(name==='aderencia') safe(()=>renderArmAderencia(),'aderencia');
+  else if(name==='checklist5s') safe(()=>carregarChecklist5S(),'checklist5s');
   else if(name==='lancamento') safe(async ()=>{
     await syncLancamentos();
     initLancamentosMeses();  // Inicializa filtro de mês
