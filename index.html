@@ -29463,28 +29463,66 @@ function showExpedicaoInterna(tab){
 
 // ══ Checklist 5S (Gabriel, 2026-12-02) — página SOMENTE LEITURA com as notas do site Checklist 5S ══
 // Fonte: Edge Function `api-5s` (a ser criada pelo Daniel; ela chama a RPC de leitura do 5S com a credencial guardada como segredo).
+// Formato esperado: {meta, areas[{id,nome,unidade,tipo,icone,ativo}], periodos[{tipo,inicio,fim}], perguntas{armazem:{selecao:[{id,text,inverted,ativo}],...},empilhadeira:{...}},
+//   avaliacoes[{id,created_at,user_role,user_name,user_auditor,user_galpao,score,cat_scores,answers,obs,fotos_ids[]}]}  (sem as fotos em si: são pesadas)
 // Enquanto a função não existe, a página avisa; com ?c5s=demo na URL usa dados de exemplo (nada é gravado em lugar nenhum).
-let _c5sDados = null;
+let _c5sDados = null, _c5sAberta = null, _c5sTodas = false;
 const _C5S_SENSOS = [['selecao','1S Seleção'],['organizacao','2S Organização'],['limpeza','3S Limpeza'],['conservacao','4S Conservação'],['autodisciplina','5S Auto-Disciplina']];
+const _C5S_PTS = {sim:4,parcial:2,nao:0}, _C5S_INV = {sim:0,parcial:2,nao:4}; // mesma tabela de pontos do site 5S (SCORE_MAP / SCORE_MAP_INV); todas as perguntas têm o mesmo peso
 function _c5sDia(iso){ try{ return new Date(iso).toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'}); }catch(e){ return String(iso||'').slice(0,10); } }
+function _c5sMapaPerguntas(d){
+  const m={}; const p=d.perguntas||{};
+  ['armazem','empilhadeira'].forEach(tipo=>{ _C5S_SENSOS.forEach(([k],i)=>{ ((p[tipo]||{})[k]||[]).forEach(q=>{ m[q.id]={id:q.id,text:q.text,inverted:!!q.inverted,senso:i,ativo:q.ativo!==false}; }); }); });
+  return m;
+}
+// Nota (0 a 100) e nota por senso a partir das respostas: igual ao calcScore/calcCatScore do 5S (N/A e em branco não contam)
+function _c5sScoreDe(answers,mapa){
+  let t=0,mx=0; const ct=[0,0,0,0,0],cm=[0,0,0,0,0];
+  Object.entries(answers||{}).forEach(([qid,r])=>{ const q=mapa[qid]; if(!q||!(r in _C5S_PTS)) return; const pts=(q.inverted?_C5S_INV:_C5S_PTS)[r]; t+=pts; mx+=4; ct[q.senso]+=pts; cm[q.senso]+=4; });
+  const cat={}; _C5S_SENSOS.forEach(([k],i)=>cat[k]=cm[i]?Math.round(ct[i]/cm[i]*100):0);
+  return {score:mx?Math.round(t/mx*100):0,cat_scores:cat};
+}
 function _c5sDemo(){
-  // Exemplo com as 10 áreas do CD Juazeiro (nomes e notas como no site) + 2 de Petrolina. NÃO são notas reais.
+  // EXEMPLO para testar a tela (NÃO são notas reais). Perguntas = as do checklist de armazém do 5S; respostas geradas por sorteio fixo.
   const J='juazeiro',P='petrolina';
   const areas=[
-    {id:'recebimento',nome:'Recebimento',unidade:J,icone:'📥'},{id:'central',nome:'Depósito Central',unidade:J,icone:'🏛️'},{id:'doca',nome:'Doca',unidade:J,icone:'🚢'},
-    {id:'deposito5',nome:'Depósito Isopor',unidade:J,icone:'🏢'},{id:'tempero',nome:'Depósito Tempero/Especiarias',unidade:J,icone:'🌶️'},{id:'sacola',nome:'Depósito Sacola',unidade:J,icone:'🛍️'},
-    {id:'alho',nome:'Depósito Alho',unidade:J,icone:'🧄'},{id:'empilhadeira_combustao',nome:'Empilhadeira (Combustão)',unidade:J,icone:'🚜'},{id:'empilhadeira_eletrica',nome:'Empilhadeira (Elétrica)',unidade:J,icone:'🔋'},
-    {id:'expedicao_interna',nome:'Expedição Interna',unidade:J,icone:'📦'},
-    {id:'deposito_azul',nome:'Depósito Azul',unidade:P,icone:'🏬'},{id:'dep_vermelho',nome:'Depósito Vermelho',unidade:P,icone:'🏬'}];
+    {id:'recebimento',nome:'Recebimento',unidade:J,tipo:'armazem',icone:'📥'},{id:'central',nome:'Depósito Central',unidade:J,tipo:'armazem',icone:'🏛️'},{id:'doca',nome:'Doca',unidade:J,tipo:'armazem',icone:'🚢'},
+    {id:'deposito5',nome:'Depósito Isopor',unidade:J,tipo:'armazem',icone:'🏢'},{id:'tempero',nome:'Depósito Tempero/Especiarias',unidade:J,tipo:'armazem',icone:'🌶️'},{id:'sacola',nome:'Depósito Sacola',unidade:J,tipo:'armazem',icone:'🛍️'},
+    {id:'alho',nome:'Depósito Alho',unidade:J,tipo:'armazem',icone:'🧄'},{id:'empilhadeira_combustao',nome:'Empilhadeira (Combustão)',unidade:J,tipo:'empilhadeira',icone:'🚜'},{id:'empilhadeira_eletrica',nome:'Empilhadeira (Elétrica)',unidade:J,tipo:'empilhadeira',icone:'🔋'},
+    {id:'expedicao_interna',nome:'Expedição Interna',unidade:J,tipo:'armazem',icone:'📦'},
+    {id:'deposito_azul',nome:'Depósito Azul',unidade:P,tipo:'armazem',icone:'🏬'},{id:'dep_vermelho',nome:'Depósito Vermelho',unidade:P,tipo:'armazem',icone:'🏬'}];
   const periodos=[{tipo:'autoavaliacao',inicio:'2026-11-16',fim:'2026-11-21'},{tipo:'auditoria',inicio:'2026-11-23',fim:'2026-11-28'}];
-  const mk=(area,role,dia,score,off,obs)=>({id:area+role+dia,created_at:dia+'T15:00:00Z',user_role:role,user_name:'Dono da área',user_auditor:role==='auditor'?'Auditor A001':null,user_galpao:area,score:score,
-    cat_scores:{selecao:score-4,organizacao:score-6,limpeza:score+1,conservacao:score+3,autodisciplina:score+2},obs:obs||{}});
-  const av=[]; // [área, nota da auditoria]
-  [['recebimento',88],['central',63],['doca',60],['deposito5',53],['tempero',50],['sacola',36],['deposito_azul',72]].forEach(([id,n],i)=>{
-    av.push(mk(id,'colaborador','2026-11-'+(17+(i%4)),n+4),mk(id,'auditor','2026-11-'+(24+(i%4)),n,0,i===1?{just_limpeza:'Piso com resíduos perto da porta.'}:(i===3?{s2q2:'Etiquetas fora do padrão.'}:{})));
+  const Q=(id,text,inverted,requirePhoto)=>({id,text,inverted:!!inverted,requirePhoto:!!requirePhoto});
+  const perguntas={armazem:{
+    selecao:[Q('s1q1','Foi feita uma verificação ao iniciar o turno para garantir que a área está livre de equipamentos ou materiais fora de uso?'),Q('s1q2','Há dispositivos/máquinas quebradas ou equipamentos danificados no local que não estejam devidamente separados e identificados?',true),Q('s1q3','Há elementos que não são necessários para o trabalho diário (como materiais, ferramentas, objetos pessoais) e que deveriam ser removidos?',true),Q('s1q4','A área está livre de elementos desnecessários que atrapalham o tráfego ou dificultam as operações?',false,true)],
+    organizacao:[Q('s2q2','Todos os pallets estão identificados com o CRACHÁ, conforme o padrão estabelecido?'),Q('s2q3','O layout do ambiente está mantido conforme o padrão estabelecido, com equipamentos e materiais nas áreas certas?'),Q('s2q4','Existem espaços específicos para itens de emergência, como primeiros socorros, extintores, etc.?')],
+    limpeza:[Q('s3q1','As paredes e o telhado estão limpos, sem acúmulo de teias de aranha?'),Q('s3q2','O chão está limpo e a frequência de limpeza é adequada?'),Q('s3q3','As áreas de armazenamento ou os produtos estão livres de sujeiras visíveis, poeira ou itens fora de lugar que possam interferir nas operações?',false,true),Q('s3q4','Os equipamentos de limpeza estão disponíveis e bem conservados para uso diário?')],
+    conservacao:[Q('s4q1','O dono de cada área está definido e divulgado?'),Q('s4q2','Existe um Plano de Ação para melhorar os resultados do 5S?'),Q('s4q4','Os sistemas de ventilação, iluminação e temperatura estão sendo mantidos em boas condições?')],
+    autodisciplina:[Q('s5q1','Consegue explicar quais são os cinco sensos do 5S e como aplicá-los no seu dia a dia de trabalho?'),Q('s5q2','Conhece os resultados do seu setor no mês anterior em relação ao 5S?'),Q('s5q3','Consegue explicar como organiza suas rotinas para alcançar as metas individuais?')]}};
+  const mapa=_c5sMapaPerguntas({perguntas});
+  let seed=12345; const rnd=()=>{ seed=(seed*1103515245+12345)%2147483648; return seed/2147483648; };
+  const dificeis={s2q2:.45,s3q3:.35,s4q2:.3,s1q3:.25};
+  const gerar=(pOk,role,area,dia,aud)=>{
+    const answers={},obs={},fotos=[];
+    Object.values(mapa).forEach(q=>{
+      const r=rnd(); if(r<.04) return;                         // pergunta em branco
+      if(r<.09){ answers[q.id]='na'; return; }                 // não se aplica
+      const p=Math.max(.05,pOk-(dificeis[q.id]||0)); const x=rnd();
+      const ok=x<p, parc=!ok&&x<p+.12;
+      answers[q.id]=parc?'parcial':(ok?(q.inverted?'nao':'sim'):(q.inverted?'sim':'nao'));
+      if(!ok&&aud){ if(rnd()<.5) obs[q.id]=['Observado no turno da manhã.','Padrão não seguido.','Item sem identificação.','Acúmulo perto da doca.'][Math.floor(rnd()*4)]; if(q.id==='s3q3'||q.id==='s1q4') fotos.push(q.id); }
+    });
+    const sc=_c5sScoreDe(answers,mapa);
+    return {id:area+role+dia+Math.floor(rnd()*1e6),created_at:dia+'T15:00:00Z',user_role:role,user_name:'Dono da área',user_auditor:aud?'Auditor A001':null,user_galpao:area,score:sc.score,cat_scores:sc.cat_scores,answers,obs,fotos_ids:fotos};
+  };
+  const av=[];
+  [['recebimento',.9],['central',.7],['doca',.68],['deposito5',.62],['tempero',.58],['sacola',.45],['deposito_azul',.72]].forEach(([id,p],i)=>{
+    av.push(gerar(Math.min(.98,p+.05),'colaborador',id,'2026-11-'+(17+(i%4)),false));
+    av.push(gerar(p,'auditor',id,'2026-11-'+(24+(i%4)),true));
   });
-  av.push(mk('dep_vermelho','colaborador','2026-11-19',80)); // fez autoavaliação e não foi auditado: "sem auditoria"
-  return {meta:80,areas,periodos,avaliacoes:av,_demo:true};
+  av.push(gerar(.66,'auditor','central','2026-11-27',true)); // 2ª auditoria da mesma área (a nota é a média das duas)
+  av.push(gerar(.8,'colaborador','dep_vermelho','2026-11-19',false)); // fez autoavaliação e não foi auditado
+  return {meta:80,areas,periodos,perguntas,avaliacoes:av,_demo:true};
 }
 // Regra oficial do 5S: nota da área = média das AUDITORIAS do período; sem autoavaliação no ciclo = 0%; com autoavaliação e sem auditoria = "sem auditoria" (fora da média)
 function _c5sCalc(d, per){
@@ -29493,53 +29531,91 @@ function _c5sCalc(d, per){
   const iniAuto=autos.length?autos[0].inicio:ini;
   const noIntervalo=(a,de,ate)=>{const dia=_c5sDia(a.created_at);return dia>=de&&dia<=ate;};
   const media=(arr,f)=>arr.length?arr.reduce((s,x)=>s+(Number(f(x))||0),0)/arr.length:0;
+  const vistos=new Set(); const todas=(d.avaliacoes||[]).filter(a=>a&&a.id!=null&&!vistos.has(a.id)&&vistos.add(a.id)); // sem duplicar avaliação
   const linhas=(d.areas||[]).map(ar=>{
-    const dela=(d.avaliacoes||[]).filter(a=>a.user_galpao===ar.id);
+    const dela=todas.filter(a=>a.user_galpao===ar.id);
     const autosA=dela.filter(a=>a.user_role==='colaborador'&&noIntervalo(a,iniAuto,fim));
     const audsA=dela.filter(a=>a.user_role==='auditor'&&noIntervalo(a,ini,fim));
     let situacao, nota=null; const sensos={};
     if(!autosA.length){ situacao='sem_auto'; nota=0; _C5S_SENSOS.forEach(([k])=>sensos[k]=0); }
     else if(!audsA.length){ situacao='sem_auditoria'; }
     else{ situacao='ok'; nota=media(audsA,a=>a.score); _C5S_SENSOS.forEach(([k])=>sensos[k]=media(audsA,a=>(a.cat_scores||{})[k])); }
-    return {area:ar,situacao,nota,sensos,nAuto:autosA.length,nAud:audsA.length};
+    return {area:ar,situacao,nota,sensos,nAuto:autosA.length,nAud:audsA.length,auds:situacao==='ok'?audsA:[]};
   });
   const contam=linhas.filter(l=>l.nota!==null);
   const mediaG=f=>contam.length?contam.reduce((s,l)=>s+f(l),0)/contam.length:null;
   return {linhas,iniAuto,geral:mediaG(l=>l.nota),sensos:Object.fromEntries(_C5S_SENSOS.map(([k])=>[k,mediaG(l=>l.sensos[k])]))};
 }
+// Ranking das perguntas que mais tiram nota. Universo = as AUDITORIAS que formam a nota geral (áreas com autoavaliação no ciclo).
+// Por resposta válida (sim/parcial/não; N/A e em branco ficam de fora): pontos perdidos = 4 - pontos (pergunta invertida usa a tabela invertida).
+// Impacto na nota geral (em pontos percentuais) = perda/pontos possíveis daquela auditoria x 100, dividido pelo nº de auditorias da área e pelo nº de áreas
+// que entram na média (incluindo as zeradas) -> a soma de todas as perguntas é exatamente o que as áreas auditadas deixaram de ganhar na nota geral.
+function _c5sImpacto(d,c){
+  const mapa=_c5sMapaPerguntas(d); if(!Object.keys(mapa).length) return null;
+  const nGer=c.linhas.filter(l=>l.nota!==null).length;
+  const por={}, porSenso=[0,0,0,0,0]; let perdaTotal=0, ignoradas=0;
+  if(nGer) c.linhas.filter(l=>l.situacao==='ok').forEach(l=>{
+    const nAud=l.auds.length;
+    l.auds.forEach(a=>{
+      let mx=0; const perdas=[];
+      Object.entries(a.answers||{}).forEach(([qid,r])=>{
+        if(!(r in _C5S_PTS)) return;
+        const q=mapa[qid]; if(!q){ ignoradas++; return; }
+        mx+=4; perdas.push([q,r,4-(q.inverted?_C5S_INV:_C5S_PTS)[r]]);
+      });
+      if(!mx) return;
+      perdas.forEach(([q,r,perda])=>{
+        const it=por[q.id]||(por[q.id]={q,validas:0,nok:0,parcial:0,impacto:0,areas:{}});
+        const ar=it.areas[l.area.id]||(it.areas[l.area.id]={area:l.area,validas:0,nok:0,parcial:0,total:nAud,coment:[],fotos:[]});
+        it.validas++; ar.validas++;
+        if(perda===0) return;
+        if(perda===4){ it.nok++; ar.nok++; } else { it.parcial++; ar.parcial++; }
+        const imp=perda/mx*100/nAud/nGer; it.impacto+=imp; perdaTotal+=imp; porSenso[q.senso]+=imp;
+        const t=(a.obs||{})[q.id]; if(t) ar.coment.push({texto:t,auditor:a.user_auditor||'',dia:_c5sDia(a.created_at),resp:r});
+        if((a.fotos_ids||[]).includes(q.id)) ar.fotos.push({av:a.id,q:q.id,dia:_c5sDia(a.created_at)});
+      });
+    });
+  });
+  const itens=Object.values(por).filter(x=>x.impacto>0).sort((a,b)=>b.impacto-a.impacto||b.nok-a.nok);
+  const nAreas=c.linhas.filter(l=>l.situacao==='ok').length;
+  return {itens,perdaTotal,porSenso,nAreas,ignoradas};
+}
 async function _c5sBuscar(){
   if(new URLSearchParams(location.search).get('c5s')==='demo') return _c5sDemo();
-  const r=await fetch(SUPA_URL+'/functions/v1/api-5s',{headers:{'apikey':SUPA_KEY,'Authorization':'Bearer '+_supaAuthToken()}});
+  let r; try{ r=await fetch(SUPA_URL+'/functions/v1/api-5s',{headers:{'apikey':SUPA_KEY,'Authorization':'Bearer '+_supaAuthToken()}}); }catch(e){ throw new Error('A integração com o 5S ainda não está ligada (a função api-5s não respondeu).'); }
   if(!r.ok) throw new Error('A integração com o 5S ainda não está ligada (função api-5s indisponível, código '+r.status+').');
   const j=await r.json();
   if(j&&j.erro) throw new Error(j.erro);
   return j;
 }
 function _c5sCor(v,meta){ return v===null||v===undefined?'var(--text-muted)':(v>=meta?'#22c55e':(v>=meta-10?'#f59e0b':'#ef4444')); }
-function _c5sBr(d){ return String(d||'').split('-').reverse().join('/'); }
 function _c5sPct1(v){ return v===null||v===undefined||isNaN(v)?'—':(Math.round(v*10)/10).toFixed(1).replace('.',',')+'%'; }
+function _c5sParc(n){ return n+(n===1?' parcial':' parciais'); }
+function _c5sPP(v){ return (Math.round(v*10)/10).toFixed(1).replace('.',',')+' p.p.'; }
+function _c5sBr(d){ return String(d||'').split('-').reverse().join('/'); }
 const _C5S_ICONES={central:'🏛️',alho:'🧄',tempero:'🌶️',sacola:'🛍️',deposito5:'🏢',doca:'🚢',recebimento:'📥',empilhadeira_combustao:'🚜',empilhadeira_eletrica:'🔋',deposito_azul:'🏬',dep_vermelho:'🏬'};
 function _c5sIcone(ar){ return ar.icone||_C5S_ICONES[ar.id]||'📦'; }
-// Radar dos 5 sensos: centro = 0%, ponta = 100% (escala linear). Linha preta = real, tracejado vermelho = meta (mesmo desenho do site 5S)
+// Radar dos 5 sensos: centro = 0%, ponta = 100% (escala linear). Linha preta = real, tracejado vermelho = meta
 function _c5sRadar(sensos,meta){
-  const cx=180,cy=150,R=105,pt=(i,v)=>{const a=(-90+72*i)*Math.PI/180,r=R*(Math.max(0,Math.min(100,v))/100);return [cx+r*Math.cos(a),cy+r*Math.sin(a)];};
+  const cx=180,cy=165,R=100,pt=(i,v)=>{const a=(-90+72*i)*Math.PI/180,r=R*(Math.max(0,Math.min(100,v))/100);return [cx+r*Math.cos(a),cy+r*Math.sin(a)];};
   const fmt=a=>a.map(n=>n.toFixed(1)).join(',');
   const poly=v=>[0,1,2,3,4].map(i=>fmt(pt(i,v))).join(' ');
   const vals=_C5S_SENSOS.map(([k])=>sensos[k]);
-  let s='<svg role="img" aria-label="Radar dos 5 sensos contra a meta de '+meta+'%" viewBox="0 0 360 330" style="width:100%;max-width:400px;display:block;margin:0 auto;font-family:inherit">';
+  let s='<svg role="img" aria-label="Radar dos 5 sensos contra a meta de '+meta+'%" viewBox="0 0 360 350" style="width:100%;max-width:400px;display:block;margin:0 auto;font-family:inherit">';
   [20,40,60,80,100].forEach(v=>{ s+='<polygon points="'+poly(v)+'" fill="none" stroke="var(--border)" stroke-width="1"/>'; });
-  [0,1,2,3,4].forEach(i=>{ s+='<line x1="'+cx+'" y1="'+cy+'" x2="'+fmt(pt(i,100)).replace(',','" y2="')+'" stroke="var(--border)" stroke-width="1"/>'; });
+  [0,1,2,3,4].forEach(i=>{ const p=pt(i,100); s+='<line x1="'+cx+'" y1="'+cy+'" x2="'+p[0].toFixed(1)+'" y2="'+p[1].toFixed(1)+'" stroke="var(--border)" stroke-width="1"/>'; });
   [20,40,60,80,100].forEach(v=>{ s+='<text x="'+(cx+3)+'" y="'+(cy-R*v/100-2)+'" font-size="8" fill="var(--text-muted)">'+v+'%</text>'; });
   s+='<polygon points="'+poly(meta)+'" fill="none" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="5 4"/>';
   if(vals.every(v=>v!==null&&v!==undefined)){
     s+='<polygon points="'+vals.map((v,i)=>fmt(pt(i,v))).join(' ')+'" fill="rgba(220,38,38,.15)" stroke="var(--text-primary)" stroke-width="2.4" stroke-linejoin="round"/>';
     vals.forEach((v,i)=>{const p=pt(i,v);s+='<circle cx="'+p[0].toFixed(1)+'" cy="'+p[1].toFixed(1)+'" r="4" fill="var(--text-primary)"/>';});
   }
-  _C5S_SENSOS.forEach((x,i)=>{
-    const a=(-90+72*i)*Math.PI/180,lx=cx+(R+24)*Math.cos(a),ly=cy+(R+20)*Math.sin(a)+5,anc=Math.abs(Math.cos(a))<.2?'middle':(Math.cos(a)>0?'start':'end');
-    s+='<text x="'+lx.toFixed(1)+'" y="'+ly.toFixed(1)+'" text-anchor="'+anc+'" font-size="15" font-weight="800" fill="var(--text-primary)">'+(i+1)+'S</text>';
+  _C5S_SENSOS.forEach(([k],i)=>{
+    const a=(-90+72*i)*Math.PI/180,lx=cx+(R+22)*Math.cos(a),ly=cy+(R+22)*Math.sin(a),anc=Math.abs(Math.cos(a))<.2?'middle':(Math.cos(a)>0?'start':'end'),v=sensos[k];
+    const y1=i===0?ly-8:ly+2, y2=y1+14;
+    s+='<text x="'+lx.toFixed(1)+'" y="'+y1.toFixed(1)+'" text-anchor="'+anc+'" font-size="14" font-weight="800" fill="var(--text-primary)">'+(i+1)+'S</text><text x="'+lx.toFixed(1)+'" y="'+y2.toFixed(1)+'" text-anchor="'+anc+'" font-size="12" font-weight="700" fill="'+(v===null||v===undefined?'var(--text-muted)':(v>=meta?'#22c55e':'#ef4444'))+'">'+_c5sPct1(v)+'</text>';
   });
-  s+='<g font-size="11" font-weight="700"><line x1="128" y1="318" x2="146" y2="318" stroke="var(--text-primary)" stroke-width="2.4"/><text x="150" y="322" fill="var(--text-primary)">Real</text><line x1="192" y1="318" x2="210" y2="318" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="4 3"/><text x="214" y="322" fill="#dc2626">Meta '+meta+'%</text></g></svg>';
+  s+='<g font-size="11" font-weight="700"><line x1="128" y1="338" x2="146" y2="338" stroke="var(--text-primary)" stroke-width="2.4"/><text x="150" y="342" fill="var(--text-primary)">Real</text><line x1="192" y1="338" x2="210" y2="338" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="4 3"/><text x="214" y="342" fill="#dc2626">Meta '+meta+'%</text></g></svg>';
   return s;
 }
 function _c5sDelta(v,meta){ if(v===null||v===undefined||isNaN(v)) return ''; const d=Math.round((v-meta)*10)/10; return '('+(d>=0?'+':'−')+Math.abs(d).toFixed(1).replace('.',',')+')'; }
@@ -29547,17 +29623,80 @@ function _c5sDelta(v,meta){ if(v===null||v===undefined||isNaN(v)) return ''; con
 function _c5sBarrasSensos(sensos,meta){
   let s='';
   _C5S_SENSOS.forEach(([k,n],i)=>{
-    const v=sensos[k], cor=v===null||v===undefined?'var(--text-muted)':(v>=meta?'#059669':'#dc2626'), w=Math.max(0,Math.min(100,v||0));
+    const v=sensos[k], cor=_c5sCor(v,meta), w=Math.max(0,Math.min(100,v||0));
     s+='<div style="margin-bottom:14px"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><span style="font-weight:800;font-size:.95rem"><span style="color:#dc2626">'+(i+1)+'S</span> '+escapeHtml(n.slice(3))+'</span>'
       +'<span style="white-space:nowrap"><b style="font-size:1.15rem;color:'+cor+'">'+_c5sPct1(v)+'</b> <span style="font-size:.72rem;color:var(--text-muted);font-weight:700">'+_c5sDelta(v,meta)+'</span></span></div>'
       +'<div style="position:relative;height:14px;background:rgba(128,128,128,.22);border-radius:8px;margin-top:4px"><div style="position:absolute;left:0;top:0;bottom:0;width:'+w+'%;background:'+cor+';border-radius:8px"></div><div title="Meta '+meta+'%" style="position:absolute;left:'+meta+'%;top:-3px;bottom:-3px;width:2px;background:var(--text-muted)"></div></div></div>';
   });
   return s+'<div style="font-size:.68rem;color:var(--text-muted);font-weight:600">Traço = meta de '+meta+'% · entre parênteses: pontos acima (+) ou abaixo (−) da meta</div>';
 }
+const _C5S_COR_SENSO=['#3b82f6','#8b5cf6','#10b981','#f59e0b','#ef4444'];
 function _c5sRotuloObs(k){
   const nomes=Object.fromEntries(_C5S_SENSOS.map(([c,n])=>[c,n]));
   if(k.startsWith('just_')) return 'Justificativa '+(nomes[k.slice(5)]||k.slice(5));
   const m=/^s(\d)q(\d+)$/.exec(k); return m?'Pergunta '+m[2]+' do '+m[1]+'S':k;
+}
+// Seção "Principais oportunidades de melhoria"
+function _c5sSecaoOportunidades(d,c,meta){
+  const box='background:var(--bg-card2);border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:14px';
+  const tit='<div style="font-size:.95rem;font-weight:800;margin-bottom:4px">PRINCIPAIS OPORTUNIDADES DE MELHORIA</div>';
+  const imp=_c5sImpacto(d,c);
+  if(!imp) return '<div style="'+box+'">'+tit+'<p style="font-size:.8rem;color:var(--text-muted);margin:6px 0 0">A integração ainda não enviou as perguntas do checklist, então o ranking não pode ser calculado.</p></div>';
+  if(!imp.itens.length) return '<div style="'+box+'">'+tit+'<p style="font-size:.8rem;color:var(--text-muted);margin:6px 0 0">'+(imp.nAreas?'Nenhuma não conformidade nas auditorias deste período.':'Nenhuma área auditada neste período: não há respostas para analisar.')+'</p></div>';
+  const max=imp.itens[0].impacto, lista=_c5sTodas?imp.itens:imp.itens.slice(0,8);
+  const recorrentes=imp.itens.filter(it=>Object.values(it.areas).filter(a=>a.nok+a.parcial>0).length*2>imp.nAreas).length;
+  let h='<div style="'+box+'">'+tit
+    +'<p style="font-size:.74rem;color:var(--text-secondary);margin:0 0 10px;max-width:80ch">Perguntas que mais tiraram nota geral nas auditorias do período. O impacto é quantos pontos percentuais da nota geral cada pergunta custou (parcial conta metade; N/A e perguntas em branco ficam de fora). Toque numa pergunta para ver onde ocorreu.</p>';
+  // resumo: ganho possível + de onde vêm as perdas por senso
+  h+='<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:12px;padding:10px 12px;background:var(--bg-card);border-radius:10px">'
+    +'<div style="flex:1 1 150px"><div style="font-size:.66rem;color:var(--text-muted);font-weight:800">GANHO POSSÍVEL NA NOTA GERAL</div><div style="font-size:1.3rem;font-weight:800;color:#ef4444">+'+_c5sPP(imp.perdaTotal)+'</div><div style="font-size:.66rem;color:var(--text-muted)">se todas as áreas auditadas zerassem essas não conformidades</div></div>'
+    +'<div style="flex:2 1 260px"><div style="font-size:.66rem;color:var(--text-muted);font-weight:800;margin-bottom:4px">DE ONDE VÊM OS PONTOS PERDIDOS</div><div style="display:flex;height:14px;border-radius:7px;overflow:hidden;background:rgba(128,128,128,.22)">'
+    +imp.porSenso.map((v,i)=>v>0?'<div title="'+(i+1)+'S: '+_c5sPP(v)+' ('+Math.round(v/imp.perdaTotal*100)+'%)" style="width:'+(v/imp.perdaTotal*100)+'%;background:'+_C5S_COR_SENSO[i]+'"></div>':'').join('')+'</div>'
+    +'<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:5px;font-size:.68rem;font-weight:700">'+imp.porSenso.map((v,i)=>'<span style="white-space:nowrap"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:'+_C5S_COR_SENSO[i]+'"></span> '+(i+1)+'S '+Math.round(imp.perdaTotal?v/imp.perdaTotal*100:0)+'%</span>').join('')+'</div></div>'
+    +'<div style="flex:1 1 140px"><div style="font-size:.66rem;color:var(--text-muted);font-weight:800">PERGUNTAS RECORRENTES</div><div style="font-size:1.3rem;font-weight:800">'+recorrentes+'</div><div style="font-size:.66rem;color:var(--text-muted)">com problema em mais da metade das '+imp.nAreas+' áreas auditadas</div></div></div>';
+  lista.forEach((it,i)=>{
+    const q=it.q, aberta=_c5sAberta===q.id, nAf=Object.keys(it.areas).filter(id=>it.areas[id].nok+it.areas[id].parcial>0).length;
+    const pctNc=it.validas?it.nok/it.validas*100:0, cor=_C5S_COR_SENSO[q.senso];
+    h+='<div style="border-top:1px solid var(--border)"><div data-q="'+escapeHtml(q.id)+'" onclick="c5sToggle(this.dataset.q)" role="button" tabindex="0" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();c5sToggle(this.dataset.q)}" style="display:flex;align-items:center;gap:10px;padding:9px 2px;cursor:pointer;flex-wrap:wrap">'
+      +'<span style="width:26px;font-weight:800;color:var(--text-muted);font-size:.8rem">'+(i+1)+'º</span>'
+      +'<span style="background:'+cor+'22;color:'+cor+';border-radius:6px;padding:2px 7px;font-size:.7rem;font-weight:800">'+(q.senso+1)+'S</span>'
+      +'<span style="flex:1 1 240px;min-width:0;font-size:.82rem;font-weight:700;line-height:1.3">'+escapeHtml(q.text)+'</span>'
+      +'<span style="flex:1 1 150px;display:flex;align-items:center;gap:8px"><span style="flex:1;height:10px;background:rgba(128,128,128,.22);border-radius:6px"><span style="display:block;height:100%;width:'+(it.impacto/max*100)+'%;background:'+(i<3?'#ef4444':'#f59e0b')+';border-radius:6px"></span></span><b style="font-size:.85rem;color:#ef4444;white-space:nowrap">−'+_c5sPP(it.impacto)+'</b></span>'
+      +'<span style="flex:0 0 100%;padding-left:36px;font-size:.7rem;color:var(--text-secondary)">'+it.nok+' NOK de '+it.validas+' respostas ('+_c5sPct1(pctNc)+')'+(it.parcial?' · '+_c5sParc(it.parcial):'')+' · '+nAf+' de '+imp.nAreas+' área'+(imp.nAreas>1?'s':'')+' <span style="color:var(--text-muted)">'+(aberta?'▲ fechar':'▼ detalhes')+'</span></span></div>';
+    if(aberta) h+=_c5sDetalhe(it,imp.nAreas);
+    h+='</div>';
+  });
+  if(imp.itens.length>8) h+='<div style="text-align:center;padding-top:8px"><button onclick="c5sTodasAlterna()" style="background:var(--bg-card);color:var(--text-secondary);border:1px solid var(--border);border-radius:8px;padding:6px 14px;font-size:.76rem;font-weight:700;cursor:pointer">'+(_c5sTodas?'Mostrar só as 8 principais':'Ver todas as '+imp.itens.length+' perguntas')+'</button></div>';
+  if(imp.ignoradas) h+='<p style="font-size:.68rem;color:var(--text-muted);margin:8px 0 0">'+imp.ignoradas+' resposta(s) de perguntas que não estão no cadastro enviado foram ignoradas.</p>';
+  return h+'</div>';
+}
+function _c5sDetalhe(it,nAreas){
+  const q=it.q, areas=Object.values(it.areas).filter(a=>a.nok+a.parcial>0).sort((a,b)=>(b.nok*2+b.parcial)-(a.nok*2+a.parcial));
+  let h='<div style="background:var(--bg-card);border-radius:10px;padding:12px;margin:0 0 10px 0">'
+    +'<div style="font-size:.66rem;color:var(--text-muted);font-weight:800;margin-bottom:3px">CRITÉRIO COMPLETO · '+(q.senso+1)+'S '+escapeHtml(_C5S_SENSOS[q.senso][1].slice(3))+(q.inverted?' · pergunta invertida (SIM é não conformidade)':'')+'</div>'
+    +'<div style="font-size:.85rem;font-weight:700;margin-bottom:10px">'+escapeHtml(q.text)+'</div>'
+    +'<div style="font-size:.66rem;color:var(--text-muted);font-weight:800;margin-bottom:4px">ONDE OCORREU</div>';
+  areas.forEach(a=>{
+    h+='<div style="padding:7px 0;border-top:1px solid var(--border)"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:.8rem"><b>'+escapeHtml(_c5sIcone(a.area)+' '+a.area.nome)+'</b><span style="color:var(--text-secondary)">'+a.nok+' NOK'+(a.parcial?' · '+_c5sParc(a.parcial):'')+' em '+a.total+' auditoria'+(a.total>1?'s':'')+'</span></div>';
+    a.coment.forEach(cm=>{ h+='<div style="margin:5px 0 0 12px;font-size:.76rem;border-left:3px solid var(--border);padding-left:8px"><span style="color:var(--text-muted)">'+escapeHtml(cm.auditor||'Auditor')+' · '+escapeHtml(_c5sBr(cm.dia))+':</span> '+escapeHtml(cm.texto)+'</div>'; });
+    if(a.fotos.length) h+='<div style="margin:5px 0 0 12px;font-size:.74rem">'+a.fotos.map(f=>'<button data-av="'+escapeHtml(String(f.av))+'" data-q="'+escapeHtml(f.q)+'" onclick="c5sVerFoto(this)" style="background:var(--bg-card2);color:var(--text-secondary);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:.72rem;cursor:pointer;margin-right:6px">📷 Ver foto ('+escapeHtml(_c5sBr(f.dia))+')</button>').join('')+'<div class="c5s-foto"></div></div>';
+    if(!a.coment.length&&!a.fotos.length) h+='<div style="margin:4px 0 0 12px;font-size:.72rem;color:var(--text-muted)">Sem comentário do auditor.</div>';
+    h+='</div>';
+  });
+  return h+'</div>';
+}
+function c5sToggle(id){ _c5sAberta=(_c5sAberta===id)?null:id; renderChecklist5S(); }
+function c5sTodasAlterna(){ _c5sTodas=!_c5sTodas; renderChecklist5S(); }
+// A foto é pesada: não vem na lista; é buscada só quando o gestor clica (a função api-5s devolve {foto:"data:image/..."})
+async function c5sVerFoto(btn){
+  const alvo=btn.parentElement.querySelector('.c5s-foto'); if(!alvo) return;
+  alvo.innerHTML='<span style="color:var(--text-muted)">Carregando foto...</span>';
+  try{
+    const r=await fetch(SUPA_URL+'/functions/v1/api-5s?foto='+encodeURIComponent(btn.dataset.av)+'&q='+encodeURIComponent(btn.dataset.q),{headers:{'apikey':SUPA_KEY,'Authorization':'Bearer '+_supaAuthToken()}});
+    const j=await r.json(); if(!r.ok||!j.foto||!/^data:image\//.test(j.foto)) throw new Error(j.erro||'foto indisponível');
+    const img=document.createElement('img'); img.src=j.foto; img.alt='Foto da auditoria'; img.style.cssText='max-width:100%;max-height:320px;border-radius:8px;margin-top:6px;display:block';
+    alvo.innerHTML=''; alvo.appendChild(img);
+  }catch(e){ alvo.innerHTML='<span style="color:var(--text-muted)">Foto indisponível no momento (a integração com o 5S ainda não entrega fotos ou não respondeu).</span>'; }
 }
 async function carregarChecklist5S(){
   const box=document.getElementById('c5s-conteudo'); if(!box) return;
@@ -29565,6 +29704,7 @@ async function carregarChecklist5S(){
   box.innerHTML='<p style="text-align:center;padding:30px;color:var(--text-muted)">Carregando...</p>';
   try{ _c5sDados=await _c5sBuscar(); }
   catch(e){ _c5sDados=null; box.innerHTML='<div style="padding:24px;text-align:center;color:var(--text-secondary);font-size:.85rem;max-width:60ch;margin:0 auto">'+escapeHtml(e.message||String(e))+'<br><br>Para ver a tela com dados de exemplo, abra o Cronos com <b>?c5s=demo</b> no final do endereço.</div>'; return; }
+  _c5sAberta=null; _c5sTodas=false;
   const sel=document.getElementById('c5s-periodo');
   const auds=(_c5sDados.periodos||[]).filter(p=>p.tipo==='auditoria').sort((a,b)=>a.inicio<b.inicio?1:-1);
   sel.innerHTML=auds.map((p,i)=>'<option value="'+i+'">Auditoria '+escapeHtml(_c5sBr(p.inicio))+' a '+escapeHtml(_c5sBr(p.fim))+'</option>').join('')||'<option value="">Sem período de auditoria</option>';
@@ -29581,29 +29721,29 @@ function renderChecklist5S(){
   const c=_c5sCalc(Object.assign({},d,{areas:areasUnd}),per);
   const card='background:var(--bg-card2);border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:14px';
   let h=(d._demo?'<div style="background:#f59e0b22;border:1px solid #f59e0b;border-radius:8px;padding:8px 12px;font-size:.78rem;margin-bottom:12px">Dados de EXEMPLO (modo demonstração). Não são notas reais.</div>':'');
-  h+='<div style="'+card+';display:flex;align-items:baseline;gap:12px;flex-wrap:wrap"><span style="font-size:.75rem;color:var(--text-muted);font-weight:800">NOTA GERAL</span><span style="font-size:2rem;font-weight:800;color:'+_c5sCor(c.geral,meta)+'">'+_c5sPct1(c.geral)+'</span><span style="font-size:.75rem;color:var(--text-muted)">meta '+meta+'% · média das áreas, contando os zeros</span></div>';
+  // nota geral + distância até a meta
+  const g=c.geral, falta=g===null?null:meta-g;
+  h+='<div style="'+card+'"><div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap"><span style="font-size:.75rem;color:var(--text-muted);font-weight:800">NOTA GERAL</span><span style="font-size:2.2rem;font-weight:800;color:'+_c5sCor(g,meta)+'">'+_c5sPct1(g)+'</span>'
+    +'<span style="font-size:.8rem;font-weight:700;color:'+(falta!==null&&falta>0?'#ef4444':'#22c55e')+'">'+(g===null?'sem áreas avaliadas':(falta>0?'faltam '+_c5sPP(falta)+' para a meta de '+meta+'%':'meta de '+meta+'% atingida'))+'</span></div>'
+    +'<div style="position:relative;height:12px;background:rgba(128,128,128,.22);border-radius:8px;margin-top:10px"><div style="position:absolute;left:0;top:0;bottom:0;width:'+Math.max(0,Math.min(100,g||0))+'%;background:'+_c5sCor(g,meta)+';border-radius:8px"></div><div title="Meta '+meta+'%" style="position:absolute;left:'+meta+'%;top:-3px;bottom:-3px;width:2px;background:var(--text-muted)"></div></div>'
+    +'<div style="font-size:.68rem;color:var(--text-muted);margin-top:6px">Média das áreas, contando as zeradas por falta de autoavaliação.</div></div>';
   h+='<div style="'+card+'"><div style="font-size:.95rem;font-weight:800;margin-bottom:10px">DESEMPENHO POR SENSO</div><div style="display:flex;gap:20px;flex-wrap:wrap;align-items:center"><div style="flex:1 1 300px">'+_c5sRadar(c.sensos,meta)+'</div><div style="flex:1 1 320px">'+_c5sBarrasSensos(c.sensos,meta)+'</div></div></div>';
+  // resultado por área: avaliadas (ranking) → sem autoavaliação (nota 0 pela regra) → aguardando auditoria
+  const ordem={ok:0,sem_auto:1,sem_auditoria:2};
   h+='<div style="'+card+'"><div style="font-size:.95rem;font-weight:800;margin-bottom:6px">RESULTADO POR ÁREA</div>';
-  c.linhas.sort((a,b)=>(b.nota===null?-1:b.nota)-(a.nota===null?-1:a.nota)).forEach((l,i)=>{
-    const sem=l.situacao!=='ok', w=Math.max(0,Math.min(100,l.nota||0));
-    const cor=sem?'#9b1c1c':(l.nota>=meta?'#059669':'#dc2626');
-    const badge=l.situacao==='sem_auto'?'SEM AUTOAVALIAÇÃO':(l.situacao==='sem_auditoria'?'SEM AUDITORIA':'');
+  let pos=0;
+  c.linhas.sort((a,b)=>ordem[a.situacao]-ordem[b.situacao]||(b.nota||0)-(a.nota||0)).forEach(l=>{
+    const ok=l.situacao==='ok', w=Math.max(0,Math.min(100,l.nota||0));
+    const cor=ok?(l.nota>=meta?'#059669':'#dc2626'):'#6b7280';
+    const badge=l.situacao==='sem_auto'?'SEM AUTOAVALIAÇÃO':(l.situacao==='sem_auditoria'?'AGUARDANDO AUDITORIA':'');
+    const trilha=ok?'rgba(128,128,128,.22)':'repeating-linear-gradient(45deg,rgba(128,128,128,.22),rgba(128,128,128,.22) 4px,rgba(128,128,128,.08) 4px,rgba(128,128,128,.08) 8px)';
     h+='<div style="display:flex;align-items:center;gap:10px;padding:7px 0;flex-wrap:wrap">'
-      
-      +'<span style="flex:1 1 210px;min-width:0;display:flex;align-items:center;gap:6px 8px;flex-wrap:wrap;font-weight:800;font-size:.85rem;color:'+(sem?cor:'var(--text-primary)')+'"><span style="width:28px;color:var(--text-muted);font-size:.8rem">'+(i+1)+'º</span><span>'+escapeHtml(_c5sIcone(l.area)+' '+l.area.nome)+'</span>'+(badge?'<span style="background:'+cor+';color:#fff;border-radius:6px;padding:2px 8px;font-size:.62rem;font-weight:800;white-space:nowrap;letter-spacing:.2px">'+badge+'</span>':'')+'</span>'
-      +'<span style="flex:2 1 160px;position:relative;height:14px;background:rgba(128,128,128,.22);border-radius:8px"><span style="position:absolute;left:0;top:0;bottom:0;width:'+w+'%;background:'+cor+';border-radius:8px"></span><span title="Meta '+meta+'%" style="position:absolute;left:'+meta+'%;top:-3px;bottom:-3px;width:2px;background:var(--text-muted)"></span></span>'
-      +'<span style="width:62px;text-align:right;font-weight:800;font-size:1.05rem;color:'+cor+'">'+(l.situacao==='sem_auditoria'?'—':_c5sPct1(l.nota))+'</span></div>';
+      +'<span style="flex:1 1 230px;min-width:0;display:flex;align-items:center;gap:6px 8px;flex-wrap:wrap;font-weight:800;font-size:.85rem;color:'+(ok?'var(--text-primary)':'var(--text-secondary)')+'"><span style="width:28px;color:var(--text-muted);font-size:.8rem">'+(ok?(++pos)+'º':'–')+'</span><span>'+escapeHtml(_c5sIcone(l.area)+' '+l.area.nome)+'</span>'+(badge?'<span style="border:1px solid '+cor+';color:var(--text-secondary);border-radius:6px;padding:1px 7px;font-size:.6rem;font-weight:800;white-space:nowrap;letter-spacing:.2px">'+badge+'</span>':'')+'</span>'
+      +'<span style="flex:2 1 160px;position:relative;height:14px;background:'+trilha+';border-radius:8px"><span style="position:absolute;left:0;top:0;bottom:0;width:'+w+'%;background:'+cor+';border-radius:8px"></span><span title="Meta '+meta+'%" style="position:absolute;left:'+meta+'%;top:-3px;bottom:-3px;width:2px;background:var(--text-muted)"></span></span>'
+      +'<span style="width:62px;text-align:right;font-weight:800;font-size:1.05rem;color:'+(ok?cor:'var(--text-muted)')+'">'+(l.situacao==='sem_auditoria'?'—':_c5sPct1(l.nota))+'</span></div>';
   });
-  h+='</div>';
-  // avaliações do ciclo (autoavaliação + auditoria) e comentários
-  const nomeArea=id=>((d.areas||[]).find(a=>a.id===id)||{}).nome||id;
-  const idsUnd=new Set(areasUnd.map(a=>a.id));
-  const lista=(d.avaliacoes||[]).filter(a=>{const dia=_c5sDia(a.created_at);return idsUnd.has(a.user_galpao)&&dia>=c.iniAuto&&dia<=per.fim;}).sort((a,b)=>a.created_at<b.created_at?1:-1);
-  h+='<h3 style="font-size:.95rem;margin:20px 0 8px">Avaliações e comentários</h3>';
-  h+=lista.length?lista.map(a=>{
-    const o=a.obs||{}; const coment=Object.keys(o).filter(k=>o[k]).map(k=>'<li><span style="color:var(--text-muted)">'+escapeHtml(_c5sRotuloObs(k))+':</span> '+escapeHtml(o[k])+'</li>').join('');
-    return '<div style="background:var(--bg-card2);border:1px solid var(--border);border-radius:10px;padding:9px 12px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:.8rem"><b>'+escapeHtml(nomeArea(a.user_galpao))+'</b><span style="color:var(--text-secondary)">'+(a.user_role==='auditor'?'Auditoria':'Autoavaliação')+' · '+escapeHtml(_c5sBr(_c5sDia(a.created_at)))+' · '+escapeHtml(a.user_role==='auditor'?(a.user_auditor||''):(a.user_name||''))+'</span><b style="color:'+_c5sCor(Number(a.score),meta)+'">'+_c5sPct1(Number(a.score))+'</b></div>'+(coment?'<ul style="margin:6px 0 0 16px;padding:0;font-size:.76rem;color:var(--text-primary)">'+coment+'</ul>':'')+'</div>';
-  }).join(''):'<p style="color:var(--text-muted);font-size:.8rem">Nenhuma avaliação no período.</p>';
+  h+='<div style="font-size:.68rem;color:var(--text-muted);margin-top:8px;line-height:1.4">Regra da gestão: área sem autoavaliação no ciclo fica com nota 0%; área com autoavaliação e sem auditoria ainda não tem nota e fica fora da média.</div></div>';
+  h+=_c5sSecaoOportunidades(d,c,meta);
   box.innerHTML=h;
 }
 
