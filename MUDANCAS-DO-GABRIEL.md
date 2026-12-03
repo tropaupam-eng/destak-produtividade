@@ -21,6 +21,13 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-03, Gabriel: CME: "Área retornou" com a hora de agora e sem "Resolveu no 1º retorno" — v4.89.414
+Onde: `index.html` (`_cmeAcionamentosHtml`, `cmeAreaRetornou`, novo `cmeRetornoAlterar`) e `supabase/migrations/20261202_cme_confiabilidade.sql` (tirada a trava `cme_acion_retorno_completo`). Por quê: pedido do Gabriel (2026-12-03). "Acionei" já grava a hora; agora "Área retornou" também grava a hora de agora (do computador) com um clique.
+O campo de horário do retorno continua, mas escondido atrás de "Foi antes? Informar horário" e opcional (vazio = agora). "Resolveu no primeiro retorno?" e a justificativa de 15 min saíram da tela.
+Como desfazer: reverter este commit.
+Pendente/risco: as colunas `resolveu_primeiro_retorno` e `retorno_justificativa` ficam sem uso (vazias). O SQL ainda não foi rodado em lugar nenhum, então não há nada a corrigir no banco.
+
+
 ## 2026-12-03, Gabriel: CME: "Área retornou" sem o campo "O que a área respondeu" — v4.89.413
 Onde: `index.html`, `_cmeAcionamentosHtml` (campo tirado da tela) e `cmeAreaRetornou` (não valida nem manda mais o texto). Por quê: pedido do Gabriel (2026-12-03): é só um checklist, não precisa de tanto campo. Primeiro item de uma série que ele vai apontando.
 Continua no "Área retornou": horário real do retorno (já preenchido), "Resolveu no primeiro retorno?" (Sim/Não, obrigatório) e a justificativa só se o retorno foi mais de 15 min atrás.

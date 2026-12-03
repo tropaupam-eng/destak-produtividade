@@ -119,8 +119,7 @@ UPDATE public.cme_setores SET local = 'APOIO'
 --   acionado_em           : hora do servidor no clique em "Acionei" (a tela não consegue mandar outra)
 --   retorno_em            : hora REAL em que a área respondeu (a CME informa; nunca antes do acionamento nem no futuro: o banco corrige)
 --   retorno_registrado_em : hora do servidor no clique em "Área retornou" (atraso de registro = retorno_registrado_em - retorno_em)
---   retorno_justificativa : obrigatória na tela quando o retorno foi registrado mais de 15 min depois de acontecer
---   resolveu_primeiro_retorno : Sim/Não, obrigatório para registrar o retorno
+--   retorno_justificativa / resolveu_primeiro_retorno : colunas opcionais (a tela atual não preenche)
 -- Depois de registrado, o retorno NÃO pode mais ser alterado pela tela (o gatilho devolve os valores antigos).
 CREATE TABLE IF NOT EXISTS public.cme_acionamentos (
   id                        uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -134,8 +133,7 @@ CREATE TABLE IF NOT EXISTS public.cme_acionamentos (
   retorno_registrado_por    text,
   retorno_justificativa     text,
   resolveu_primeiro_retorno boolean,
-  retorno_obs               text,
-  CONSTRAINT cme_acion_retorno_completo CHECK (retorno_em IS NULL OR resolveu_primeiro_retorno IS NOT NULL)
+  retorno_obs               text
 );
 CREATE INDEX IF NOT EXISTS cme_acionamentos_chamado_idx ON public.cme_acionamentos (chamado_id);
 CREATE INDEX IF NOT EXISTS cme_acionamentos_etapa_idx   ON public.cme_acionamentos (etapa_id);
