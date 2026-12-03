@@ -21,6 +21,12 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-03, Gabriel: CME: some a confirmação das decisões e a do pedido não encontrado; fica só a de chamado repetido — v4.89.412
+Onde: `index.html`, `cmeFluxoDecisao` (clicar na opção Sim/Não etc. grava direto, sem janela) e `cmeSalvarNovo` (pedido que não existe na base abre o chamado sem perguntar). A janela de confirmação em destaque (`_cmeConfirmar`) continua só para "Já existe chamado aberto para este pedido". Por quê: pedido do Gabriel (2026-12-03): as confirmações das decisões e do pedido não encontrado atrapalhavam.
+Como desfazer: reverter este commit (volta a perguntar nos dois casos).
+Pendente/risco: sem a pergunta, um clique errado numa decisão não tem volta (a etapa não retorna); pedido digitado errado vira chamado sem cliente nem carga. Nada no banco.
+
+
 ## 2026-12-03, Gabriel: CME: confirmações em destaque, descrição opcional e "Motorista acionou" só com um OK — v4.89.411
 Onde: `index.html`, bloco CME: novo `_cmeConfirmar` (janela grande de confirmação, com a resposta escolhida em destaque; CSS `.cme-conf*`), usado em `cmeFluxoDecisao` (decisões Sim/Não), no pedido não encontrado e no chamado repetido de `cmeSalvarNovo` (antes eram `confirm()` simples do navegador); descrição do Novo chamado deixa de ser obrigatória (`cmeSalvarNovo` e rótulo); `_cmeCampoAcionouHtml`, `cmeAcionouAlterar` e `_cmeLerAcionou`: o campo "Motorista acionou a CME às" vira a linha "✓ Motorista acionou a CME agora (HH:MM)" com o botão "Foi antes? Mudar horário"; só abre o campo de hora (e a justificativa acima de 15 min) se a CME clicar nesse botão, e quando não mexe vale a hora do momento de salvar (não a de quando a janela foi aberta).
 Por quê: pedido do Gabriel (2026-12-03): a descrição não precisa ser obrigatória; a CME só deve dar o OK no horário; as confirmações têm que chamar mais a atenção. A janela começa com o foco em "Voltar" (Enter sem querer não confirma), Esc ou clicar fora também voltam, e ficou protegida do estilo automático de cartão (`fk-auto`).
