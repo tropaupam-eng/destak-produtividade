@@ -21,6 +21,13 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-03, Gabriel: CME: devolutiva / observação volta a ser OPCIONAL — v4.89.410
+Onde: `index.html`, `_cmeFaltaParaConcluir` (tirou a regra de "5 letras ou anexo" e a de "motivo ao encerrar a espera do cliente antes do prazo") e o rótulo do campo "Devolutiva / observação", que agora diz "(opcional)". Por quê: pedido do Gabriel (2026-12-03): a devolutiva não pode ser obrigatória; a regra tinha entrado na v4.89.408.
+Continua obrigatório: print/foto nas etapas "Solicitar evidência" (M06, M12, M15, M16); "Acionei" e "Área retornou" (com horário, "resolveu no 1º retorno?" e a resposta da área) nos passos que mandam acionar uma área, depois do SQL; confirmação nas decisões; descrição do Novo chamado (10 letras); texto de 10 letras ao encerrar/encaminhar no modo livre.
+Como desfazer: reverter este commit (volta a exigir a devolutiva).
+Pendente/risco: sem a devolutiva, a etapa comum não deixa nenhum texto de prova; a prova de que aconteceu fica só no "Acionei/Área retornou" e nas evidências. Banco: nada alterado.
+
+
 ## 2026-12-03, Gabriel: CME: trava de acionamento por área ("Acionei" e "Área retornou"), aviso de relógio errado e quem encerrou a etapa — v4.89.409
 Onde: `index.html`, bloco CME: `_cmeAcionamentosHtml`, `cmeAcionei`, `cmeAreaRetornou`, `_cmeAreasPendentes`, `_cmeAcionResumoHtml`, `_cmeFaltaParaConcluir` (agora também checa as áreas), `cmeCarregar` (lê `cme_acionamentos`), `_cmeCalibrarRelogio`, `_cmeNow`, `_cmeAvisoRelogio` e todos os `Date.now()` do bloco CME (viraram `_cmeNow()`, o relógio corrigido pelo servidor); CSS `.cme-acionar-box` (rótulos legíveis) e `.cme-btn[disabled]`. Migração: bloco 1.5 do `supabase/migrations/20261202_cme_confiabilidade.sql` (tabela NOVA `cme_acionamentos`, gatilho `cme_hora_servidor_acionamento`, coluna nova `cme_etapas.encerrado_por`).
 O que trava (só depois que o SQL for rodado; antes disso a tela fica como era):
