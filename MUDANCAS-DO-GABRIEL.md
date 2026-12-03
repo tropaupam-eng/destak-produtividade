@@ -21,6 +21,13 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-02, Gabriel: Erro Conferente: cartões lisos e da mesma cor, sem a barra lateral e sem o fundo avermelhado — v4.89.403
+Onde: `index.html`, página Erro Conferente (`#page-erro-conferente`): um bloco `<style>` novo, no começo da página, que vale só para ela: `.kpi-card` e `.fk-box` ficam com `background:var(--bg-card2)`, borda `var(--border)` (inclusive a linha do topo dos 3 cartões de resumo, que tinha vermelho/amarelo/cinza) e sem a barra lateral (`::before` oculto). Pedido do Gabriel: "tire as laterais e o fundo vermelho, deixe da mesma cor" (o visual veio do "padrão único" de cartões de 25/11, que ele não pediu).
+Só visual, só nesta página; as outras telas seguem no padrão novo; gráficos, números e filtros não mudaram. Os 8 cartões ficam idênticos (conferido no navegador local).
+Como desfazer: reverter o commit desta mudança (ou apagar o bloco `<style>` da página).
+Pendente/risco: nova rodada de padronização dos cartões pode mexer de novo; o bloco é específico da página e deve resistir, mas conferir.
+
+
 ## 2026-11-26, Gabriel: Dashboard Devolução volta ao visual de cartão anterior (sem o vermelho do padrão novo) — v4.89.358
 Onde: `index.html`, página Dashboard Devolução (de `id="devol-grid"` até o fim da página): os 6 cartões que tinham `class="fk-box" ... --c:var(--red)` (barra lateral, borda e fundo degradê avermelhados, vindos do "padrão único" de 25/11, v4.89.349 a 4.89.356) voltaram ao estilo anterior: `background:var(--bg-card2);border-radius:12px;padding:22px 24px;border-top:3px solid var(--red)` (o do último com `margin-top:20px`). Pedido do Gabriel: "tire isso, deixe normal" (ele não pediu a padronização; ela veio em commits da conta tropaupam-eng).
 Só visual, só nesta tela; as outras telas seguem no padrão novo; nenhum dado, gráfico ou regra mudou.

@@ -453,6 +453,16 @@ svg.si-icon,.si-icon svg,[data-feather]{width:17px;height:17px;stroke-width:2;di
 [style*="padding:26px 28px;border-top:3px solid var(--red)"]{--c:var(--red)}
 [style*="padding:26px 28px;border-top:3px solid var(--red)"]::before,[style*="padding:26px 28px;border-top:3px solid var(--border-med)"]::before{content:'';position:absolute;left:0;top:18px;bottom:18px;width:3px;border-radius:0 3px 3px 0;background:var(--c);pointer-events:none}
 
+/* calendario-saidas-layout: sem a barra cinza lateral dos cartoes genericos nesta pagina; editar/excluir aparecem so ao passar o mouse */
+#agend-topo::before,#agend-baixo-valor *::before,#agend-lista *::before,#agend-acoes > *::before{display:none !important}
+#agend-acoes > *{border-left-width:1px !important}
+.agc-row{position:relative;display:flex;align-items:center}
+.agc-act{position:absolute;right:2px;top:50%;transform:translateY(-50%);display:none;gap:3px;align-items:center}
+.agc-row:hover .agc-act,.agc-row:focus-within .agc-act{display:flex}
+.agc-act{background:var(--bg-card);border-radius:6px;padding:1px;box-shadow:0 0 0 1px var(--border)}
+.agc-act button{background:var(--bg-card2) !important;border:1px solid var(--border) !important;color:var(--text-secondary) !important;padding:3px 5px !important;border-radius:5px !important}
+@media (hover:none){.agc-act{position:static;transform:none;display:flex;margin-left:3px;box-shadow:none;background:none}}
+
 /* ── PORTAL VENDEDOR ─────────────────────────────── */
 .chip{
   border:1.5px solid var(--border-med);background:var(--bg-input);color:var(--text-secondary);
@@ -4537,6 +4547,11 @@ body.light-theme{
 
 <!-- ══ ERRO CONFERENTE ══ -->
 <div class="page" id="page-erro-conferente"><div class="container">
+  <style>
+  /* Erro Conferente: cartões lisos e da mesma cor, sem a barra lateral e sem o fundo avermelhado do padrão de cartões (pedido do Gabriel, 2026-12-02). Vale só nesta página. */
+  #page-erro-conferente .kpi-card, #page-erro-conferente .fk-box{--c:var(--border);background:var(--bg-card2);border-color:var(--border) !important}
+  #page-erro-conferente .kpi-card::before, #page-erro-conferente .fk-box::before{display:none}
+  </style>
   <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px;flex-wrap:wrap;gap:14px">
     <div>
       <h2 style="font-size:1.35rem;font-weight:800;color:var(--text-primary);display:flex;align-items:center;gap:8px"><span data-feather="alert-triangle" style="width:19px;height:19px"></span> Erro Conferente</h2>
@@ -10555,7 +10570,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.401';
+const APP_VERSION = '4.89.404';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -12024,14 +12039,16 @@ async function pushBaseData(records){
         }));
       }
       // Preencher ajudantes que se vincularam antes da planilha existir
-      for(const c of cargasKeys){
-        const ex = records.find(r => Math.round(Number(r.carga)) === Number(c));
-        await preencherAjudantesPendentes(
-          Number(c),
-          (ex?.condutor||'').toUpperCase().trim(),
-          ex?.rota||'',
-          ex?.mes_ano||''
-        ).catch(()=>{});
+      for(let i=0; i<cargasKeys.length; i+=5){
+        await Promise.all(cargasKeys.slice(i,i+5).map(c=>{
+          const ex = records.find(r => Math.round(Number(r.carga)) === Number(c));
+          return preencherAjudantesPendentes(
+            Number(c),
+            (ex?.condutor||'').toUpperCase().trim(),
+            ex?.rota||'',
+            ex?.mes_ano||''
+          ).catch(()=>{});
+        }));
       }
     }catch(_){}
   })();
@@ -57932,7 +57949,7 @@ function _supaRegistrarFalha(path, restOpts, e){
 
 // supaFetch com timeout, retry automático e loading global
 const _supaFetchOrig = supaFetch;
-async function supaFetch(path, opts={}, _tentativa=1){
+async function _supaFetchRaw(path, opts={}, _tentativa=1, _texto=false){
   const TIMEOUT_MS = 35000; // 35s — aguenta cold start do Supabase
   const {_quiet=false, prefer, headers:extraHeaders, ...restOpts} = opts;
 
@@ -57973,6 +57990,7 @@ async function supaFetch(path, opts={}, _tentativa=1){
       const err = await res.text();
       throw new Error('Supabase: '+err+' [query: '+path.slice(0,120)+']');
     }
+    if(_texto) return res.text();
     return res.json().catch(()=>null);
   }catch(e){
     if(e.name==='AbortError'){
@@ -57981,7 +57999,7 @@ async function supaFetch(path, opts={}, _tentativa=1){
         console.warn('[supaFetch] Timeout na tentativa 1 — retentando:', path.slice(0,80));
         clearTimeout(tid);
         // finally já chama _loadingHide() — não chamar aqui para evitar duplo decremento
-        return supaFetch(path, opts, 2);
+        return _supaFetchRaw(path, opts, 2, _texto);
       }
       _supaRegistrarFalha(path, restOpts, 'Timeout na query');
       throw new Error('Timeout na query: '+path.slice(0,120));
@@ -57992,6 +58010,67 @@ async function supaFetch(path, opts={}, _tentativa=1){
     clearTimeout(tid);
     if(!_quiet && !_supaLoadingQuiet) _loadingHide();
   }
+}
+// ── Cache curto + união de leituras iguais (v4.89.400, 2026-12-02) ─────────────────────────────────
+// O projeto fica em Oregon (EUA): cada chamada custa ~400 ms de ida e volta. (1) Leituras (GET) IGUAIS feitas ao
+// mesmo tempo viram UMA só chamada. (2) Tabelas de cadastro que quase não mudam (rotas, veiculos,
+// manutencoes_frota, feriados e algumas chaves de configuracoes) ficam em memória por 60 s. Qualquer escrita
+// (POST/PATCH/DELETE/rpc) feita por ESTE navegador invalida a tabela na hora; escrita de OUTRO usuário aparece em
+// até 60 s. Cada chamador recebe sua própria cópia (JSON.parse do texto), então mudar o resultado no lugar é seguro.
+const _SUPA_TTL_MS = 60000;
+const _SUPA_CACHE_TABELAS = new Set(['rotas','veiculos','manutencoes_frota','feriados']);
+const _SUPA_CACHE_CFG = /^configuracoes\?chave=(?:eq|like)\.(?:perfil_override_|perfil_custom_|config_unidades|painel_vendas_unidades_ativas|cargas_pendentes_ver_valor|fdsas_responsaveis)/;
+const _supaCacheMem = new Map();   // chave -> {ts, txt, tab}
+const _supaEmVoo = new Map();      // chave -> Promise<texto>
+const _supaGenTab = {};            // tabela -> contador de escritas
+let _supaGenGlobal = 0;            // escrita por rpc (pode mexer em qualquer tabela)
+function _supaTabelaDe(path){ return String(path||'').split('?')[0]; }
+function _supaGenAtual(tab){ return _supaGenGlobal+'.'+(_supaGenTab[tab]||0); }
+function _supaInvalidar(tab){
+  if(tab.indexOf('rpc/')===0){ _supaGenGlobal++; _supaCacheMem.clear(); return; }
+  _supaGenTab[tab] = (_supaGenTab[tab]||0)+1;
+  for(const [k,v] of _supaCacheMem){ if(v.tab===tab) _supaCacheMem.delete(k); }
+}
+function _supaTtl(path, tab){
+  if(_SUPA_CACHE_TABELAS.has(tab)) return _SUPA_TTL_MS;
+  if(tab==='configuracoes' && _SUPA_CACHE_CFG.test(path)) return _SUPA_TTL_MS;
+  return 0;
+}
+function _supaParse(txt){ try{ return JSON.parse(txt); }catch(_){ return null; } }
+window._supaCacheLimpar = function(){ _supaCacheMem.clear(); _supaEmVoo.clear(); _supaGenGlobal++; };
+async function supaFetch(path, opts={}, _tentativa=1){
+  const o = opts || {};
+  const metodo = String(o.method || 'GET').toUpperCase();
+  const tab = _supaTabelaDe(path);
+  if(metodo !== 'GET'){
+    // escrita: invalida antes (leitura nova não junta com a antiga) e depois (leitura que começou durante a escrita não vai pro cache)
+    _supaInvalidar(tab);
+    try{ return await _supaFetchRaw(path, o, _tentativa); }
+    finally{ _supaInvalidar(tab); }
+  }
+  if(o.body || o.signal) return _supaFetchRaw(path, o, _tentativa);
+  const gen = _supaGenAtual(tab);
+  const chave = gen+'|'+path+'|'+(o.prefer||'')+'|'+(o.headers?JSON.stringify(o.headers):'');
+  const ttl = _supaTtl(path, tab);
+  if(ttl){
+    const c = _supaCacheMem.get(chave);
+    if(c){
+      if(Date.now()-c.ts < ttl) return _supaParse(c.txt);
+      _supaCacheMem.delete(chave);
+    }
+  }
+  let p = _supaEmVoo.get(chave);
+  if(!p){
+    p = _supaFetchRaw(path, o, _tentativa, true).then(txt=>{
+      if(ttl && gen===_supaGenAtual(tab)){
+        if(_supaCacheMem.size > 300) _supaCacheMem.clear();
+        _supaCacheMem.set(chave, {ts:Date.now(), txt, tab});
+      }
+      return txt;
+    }).finally(()=>{ if(_supaEmVoo.get(chave)===p) _supaEmVoo.delete(chave); });
+    _supaEmVoo.set(chave, p);
+  }
+  return _supaParse(await p);
 }
 // ────────────────────────────────────────────────────────
 
@@ -59764,13 +59843,13 @@ async function renderAgendamentos(){
     function _fimSem(){
       _ci++;
       if(_ci%7===0){
-        s+='<div style="min-height:72px;border-bottom:1px solid var(--border);background:var(--bg-card2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px"><span style="font-size:1.05rem;font-weight:800;color:var(--text-primary)">'+_wt+'</span><span style="font-size:.58rem;color:var(--text-muted);text-transform:uppercase">'+(tipo==='saida'?'saídas':'fech.')+'</span></div>';
+        s+='<div style="min-height:96px;border-bottom:1px solid var(--border);background:var(--bg-card2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px"><span style="font-size:1.05rem;font-weight:800;color:var(--text-primary)">'+_wt+'</span><span style="font-size:.58rem;color:var(--text-muted);text-transform:uppercase">'+(tipo==='saida'?'saídas':'fech.')+'</span></div>';
         _wt=0;
       }
     }
     // Células vazias iniciais
     for(var bi=0;bi<_iniSem;bi++){
-      var _c0=bi; s+='<div style="min-height:72px;'+(_c0<6?'border-right:1px solid var(--border);':'')+'border-bottom:1px solid var(--border);background:rgba(0,0,0,.025)"></div>'; _fimSem();
+      var _c0=bi; s+='<div style="min-height:96px;'+(_c0<6?'border-right:1px solid var(--border);':'')+'border-bottom:1px solid var(--border);background:rgba(0,0,0,.025)"></div>'; _fimSem();
     }
     // Dias do mês
     for(var dia=1;dia<=_ultDia;dia++){
@@ -59781,7 +59860,7 @@ async function renderAgendamentos(){
       var numSt=eH
         ?'display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;background:var(--text-primary);color:var(--bg-card);border-radius:50%;font-size:.72rem;font-weight:800'
         :'font-size:.72rem;font-weight:700;color:var(--text-muted)';
-      s+='<div '+(tipo==='saida'?'data-dia="'+dStr+'" onclick="_agendSelDia(\''+dStr+'\',event)" ':'')+'style="'+(tipo==='saida'?'cursor:pointer;':'')+'min-height:72px;padding:5px 4px;'+(col<6?'border-right:1px solid var(--border);':'')+'border-bottom:1px solid var(--border);'+(eH?'background:rgba(148,163,184,.10);':'')+(wknd&&!eH?'background:rgba(0,0,0,.02);':'')+'">';
+      s+='<div '+(tipo==='saida'?'data-dia="'+dStr+'" onclick="_agendSelDia(\''+dStr+'\',event)" ':'')+'style="'+(tipo==='saida'?'cursor:pointer;':'')+'min-height:96px;padding:5px 4px;'+(col<6?'border-right:1px solid var(--border);':'')+'border-bottom:1px solid var(--border);'+(eH?'background:rgba(148,163,184,.10);':'')+(wknd&&!eH?'background:rgba(0,0,0,.02);':'')+'">';
       s+='<div style="text-align:right;margin-bottom:4px"><span style="'+numSt+'">'+dia+'</span></div>';
 
       if(tipo==='saida'){
@@ -59792,7 +59871,7 @@ async function renderAgendamentos(){
           var manualOk=(a.motivo_atraso==='saiu_data_correta');   // marcado por quem lançou: o painel de motivo segue disponível
           var naoSaiu=!saiu&&pas&&!eH;
           var fechVencido=!saiu&&!pas&&!eH&&_diasUteisAntes(a.data,2)<=hoje;
-          var rotaC=(a.rota||'').length>13?(a.rota||'').slice(0,13)+'…':(a.rota||'');
+          var rotaC=escapeHtml(a.rota||'');
           var mBtns='';
           if(est!=='ok'||manualOk){
             _MOPTS.forEach(function(mo){
@@ -59803,13 +59882,13 @@ async function renderAgendamentos(){
           }
           var podeToggle=manualOk||((est!=='ok')&&(est==='atraso'||naoSaiu||eH||fechVencido));
           s+='<div style="margin-bottom:3px'+(_dimRota(a.rota)?';opacity:.22':'')+'">'
-            +'<div style="display:flex;align-items:center;gap:2px">'
-              +'<div onclick="'+(podeToggle?'toggleMotivoAgend(\''+a.id+'\')':'')+'" data-agtip="'+escapeHtml(_tipAg(a,est))+'" style="cursor:'+(podeToggle?'pointer':'default')+';'+_CHIP[_fora[a.id]?'fora':est]+';border-radius:5px;padding:3px 6px;font-size:.65rem;font-weight:600;display:flex;align-items:center;gap:3px;flex:1;min-width:0">'
-                +'<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+rotaC+(a.carga?'&nbsp;<span style="font-size:.55rem;opacity:.8">#'+a.carga+'</span>':'')+'</span>'
+            +'<div class="agc-row">'
+              +'<div onclick="'+(podeToggle?'toggleMotivoAgend(\''+a.id+'\')':'')+'" data-agtip="'+escapeHtml(_tipAg(a,est))+'" style="cursor:'+(podeToggle?'pointer':'default')+';'+_CHIP[_fora[a.id]?'fora':est]+';border-radius:6px;padding:4px 7px;font-size:.72rem;font-weight:600;display:flex;align-items:center;gap:3px;flex:1;min-width:0">'
+                +'<span style="flex:1;min-width:0;line-height:1.2;overflow-wrap:anywhere">'+rotaC+(a.carga?'&nbsp;<span style="font-size:.55rem;opacity:.8">#'+a.carga+'</span>':'')+'</span>'
                 +(mKey&&mKey!=='saiu_data_correta'?'<span style="font-size:.58rem">'+_ic('alert-triangle',9)+'</span>':'')
               +'</div>'
-              +'<button onclick="abrirModalAgendamento(\''+a.id+'\')" title="Editar agendamento (nº carga, data, obs...)" style="background:rgba(255,255,255,.06);color:var(--text-muted);border:none;border-radius:4px;padding:1px 4px;font-size:.6rem;cursor:pointer;flex-shrink:0;line-height:1.4" onmouseover="this.style.background=\'rgba(255,255,255,.14)\'" onmouseout="this.style.background=\'rgba(255,255,255,.06)\'">'+_ic('edit-2',10)+'</button>'
-              +(USUARIO_LOGADO?.perfil==='admin'?'<button onclick="excluirAgendamento(\''+a.id+'\')" title="Excluir agendamento" style="background:rgba(255,255,255,.06);color:var(--text-muted);border:none;border-radius:4px;padding:1px 4px;font-size:.6rem;cursor:pointer;flex-shrink:0;line-height:1.4" onmouseover="this.style.background=\'rgba(255,255,255,.14)\'" onmouseout="this.style.background=\'rgba(255,255,255,.06)\'">'+_ic('trash-2',10)+'</button>':'')
+              +'<span class="agc-act"><button onclick="abrirModalAgendamento(\''+a.id+'\')" title="Editar agendamento (nº carga, data, obs...)" style="background:rgba(255,255,255,.06);color:var(--text-muted);border:none;border-radius:4px;padding:1px 4px;font-size:.6rem;cursor:pointer;flex-shrink:0;line-height:1.4" onmouseover="this.style.background=\'rgba(255,255,255,.14)\'" onmouseout="this.style.background=\'rgba(255,255,255,.06)\'">'+_ic('edit-2',10)+'</button>'
+              +(USUARIO_LOGADO?.perfil==='admin'?'<button onclick="excluirAgendamento(\''+a.id+'\')" title="Excluir agendamento" style="background:rgba(255,255,255,.06);color:var(--text-muted);border:none;border-radius:4px;padding:1px 4px;font-size:.6rem;cursor:pointer;flex-shrink:0;line-height:1.4" onmouseover="this.style.background=\'rgba(255,255,255,.14)\'" onmouseout="this.style.background=\'rgba(255,255,255,.06)\'">'+_ic('trash-2',10)+'</button>':'')+'</span>'
             +'</div>'
             +(mBtns&&(est!=='ok'||manualOk)?'<div id="motivo-agend-'+a.id+'" style="display:none;margin-top:2px;background:var(--bg-card2);border:1px solid var(--border);border-radius:6px;padding:5px">'
               +'<div style="font-size:.6rem;color:var(--text-muted);font-weight:700;margin-bottom:3px;text-transform:uppercase">Motivo do atraso</div>'
@@ -59819,8 +59898,8 @@ async function renderAgendamentos(){
         });
         // Extras — clique para converter em agendamento
         exts.forEach(function(d){
-          var rc=(d.rota||'').length>13?(d.rota||'').slice(0,13)+'…':(d.rota||'');
-          s+='<div onclick="vincularExtraComoAgendamento(\''+d.rota+'\',\''+d.data_saida+'\','+(d.carga?"'"+d.carga+"'":'null')+')" style="margin-bottom:3px;background:rgba(148,163,184,.14);color:var(--text-secondary);border-radius:5px;padding:3px 6px;font-size:.65rem;font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:pointer" title="Clique para vincular como rota agendada">⚡ '+rc+(d.carga?' <span style="opacity:.75">#'+d.carga+'</span>':'')+'</div>';
+          var rc=escapeHtml(d.rota||'');
+          s+='<div onclick="vincularExtraComoAgendamento(\''+d.rota+'\',\''+d.data_saida+'\','+(d.carga?"'"+d.carga+"'":'null')+')" style="margin-bottom:3px;background:rgba(148,163,184,.14);color:var(--text-secondary);border-radius:6px;padding:4px 7px;font-size:.72rem;font-weight:600;line-height:1.2;overflow-wrap:anywhere;cursor:pointer" title="Clique para vincular como rota agendada">⚡ '+rc+(d.carga?' <span style="opacity:.75">#'+d.carga+'</span>':'')+'</div>';
         });
       } else {
         // Fechamento: chips com seta para a data de saída
@@ -59851,7 +59930,7 @@ async function renderAgendamentos(){
     }
     // Células vazias finais
     var tot=_iniSem+_ultDia, rest=(7-(tot%7))%7;
-    for(var ri=0;ri<rest;ri++){ var rc2=(tot+ri)%7; s+='<div style="min-height:72px;'+(rc2<6?'border-right:1px solid var(--border);':'')+'border-bottom:1px solid var(--border);background:rgba(0,0,0,.025)"></div>'; _fimSem(); }
+    for(var ri=0;ri<rest;ri++){ var rc2=(tot+ri)%7; s+='<div style="min-height:96px;'+(rc2<6?'border-right:1px solid var(--border);':'')+'border-bottom:1px solid var(--border);background:rgba(0,0,0,.025)"></div>'; _fimSem(); }
     s+='</div></div>';
     return s;
   }
