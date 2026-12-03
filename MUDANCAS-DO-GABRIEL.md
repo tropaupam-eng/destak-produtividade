@@ -21,6 +21,13 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-03, Gabriel: CME: campo do horário do retorno já aparece preenchido — v4.89.415
+Onde: `index.html`, `_cmeAcionamentosHtml` e `cmeAreaRetornou` (tirado o botão "Foi antes? Informar horário"). Por quê: pedido do Gabriel (2026-12-03): o campo com o horário já deve estar na tela.
+O campo vem com a hora de agora. Se a CME não mexer, o retorno vale a hora do clique; se mudar, vale o horário digitado.
+Como desfazer: reverter este commit.
+Pendente/risco: nenhum novo.
+
+
 ## 2026-12-03, Gabriel: CME: "Área retornou" com a hora de agora e sem "Resolveu no 1º retorno" — v4.89.414
 Onde: `index.html` (`_cmeAcionamentosHtml`, `cmeAreaRetornou`, novo `cmeRetornoAlterar`) e `supabase/migrations/20261202_cme_confiabilidade.sql` (tirada a trava `cme_acion_retorno_completo`). Por quê: pedido do Gabriel (2026-12-03). "Acionei" já grava a hora; agora "Área retornou" também grava a hora de agora (do computador) com um clique.
 O campo de horário do retorno continua, mas escondido atrás de "Foi antes? Informar horário" e opcional (vazio = agora). "Resolveu no primeiro retorno?" e a justificativa de 15 min saíram da tela.
