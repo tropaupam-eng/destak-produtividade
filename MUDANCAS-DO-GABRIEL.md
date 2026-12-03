@@ -21,6 +21,13 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-03, Gabriel: CME: confirmações em destaque, descrição opcional e "Motorista acionou" só com um OK — v4.89.411
+Onde: `index.html`, bloco CME: novo `_cmeConfirmar` (janela grande de confirmação, com a resposta escolhida em destaque; CSS `.cme-conf*`), usado em `cmeFluxoDecisao` (decisões Sim/Não), no pedido não encontrado e no chamado repetido de `cmeSalvarNovo` (antes eram `confirm()` simples do navegador); descrição do Novo chamado deixa de ser obrigatória (`cmeSalvarNovo` e rótulo); `_cmeCampoAcionouHtml`, `cmeAcionouAlterar` e `_cmeLerAcionou`: o campo "Motorista acionou a CME às" vira a linha "✓ Motorista acionou a CME agora (HH:MM)" com o botão "Foi antes? Mudar horário"; só abre o campo de hora (e a justificativa acima de 15 min) se a CME clicar nesse botão, e quando não mexe vale a hora do momento de salvar (não a de quando a janela foi aberta).
+Por quê: pedido do Gabriel (2026-12-03): a descrição não precisa ser obrigatória; a CME só deve dar o OK no horário; as confirmações têm que chamar mais a atenção. A janela começa com o foco em "Voltar" (Enter sem querer não confirma), Esc ou clicar fora também voltam, e ficou protegida do estilo automático de cartão (`fk-auto`).
+Como desfazer: reverter este commit.
+Pendente/risco: nada no banco. A parte do horário só aparece depois do SQL 20261202 (como antes).
+
+
 ## 2026-12-03, Gabriel: CME: devolutiva / observação volta a ser OPCIONAL — v4.89.410
 Onde: `index.html`, `_cmeFaltaParaConcluir` (tirou a regra de "5 letras ou anexo" e a de "motivo ao encerrar a espera do cliente antes do prazo") e o rótulo do campo "Devolutiva / observação", que agora diz "(opcional)". Por quê: pedido do Gabriel (2026-12-03): a devolutiva não pode ser obrigatória; a regra tinha entrado na v4.89.408.
 Continua obrigatório: print/foto nas etapas "Solicitar evidência" (M06, M12, M15, M16); "Acionei" e "Área retornou" (com horário, "resolveu no 1º retorno?" e a resposta da área) nos passos que mandam acionar uma área, depois do SQL; confirmação nas decisões; descrição do Novo chamado (10 letras); texto de 10 letras ao encerrar/encaminhar no modo livre.
