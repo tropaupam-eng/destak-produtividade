@@ -21,6 +21,16 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-03, Gabriel: CME: fluxos terminam no último passo interno (sem checar chegada/entrega do motorista) — v4.89.417
+Onde: `index.html`, `_CME_FLUXOS`. Por quê: pedido do Gabriel (2026-12-03): a CME não tem como confirmar a chegada do motorista; o fim da devolução é o Supervisor de Seguros emitir o manifesto.
+DEV: termina no passo 5 (manifesto). Saíram 6 (informar Aux. Devolução), 7 (motorista retorna ao CD), 8 (lançar no sistema).
+M01: PIX termina em "Enviar a chave PIX" (saiu "Receber comprovante"); Dinheiro vai para o passo novo 11 "Orientar o motorista a recolher o pagamento em dinheiro" (saiu "Recolher o pagamento").
+M03: "Sim, encontrada" encerra (saiu "Entregar a mercadoria"). M11: "Sim, houve retorno" encerra (saiu "Realizar a entrega"). M13: "Sim, atendeu" encerra (saiu "Realizar a entrega") e "Não atendeu" vai direto a "Gerar devolução" (saiu "Seguir com a entrega").
+Os passos tirados ficam no código marcados `legado:true`, sem nenhum caminho até eles, para chamados antigos continuarem mostrando o texto no histórico.
+Como desfazer: reverter este commit.
+Pendente/risco: M01 ganhou o passo 11 (não existia). Chamado aberto parado num passo legado ainda abre normalmente (hoje só há 1 etapa aberta com número 8 e sem fluxo; não é passo de fluxo tirado).
+
+
 ## 2026-12-03, Gabriel: CME: campo do horário do retorno já aparece preenchido — v4.89.415
 Onde: `index.html`, `_cmeAcionamentosHtml` e `cmeAreaRetornou` (tirado o botão "Foi antes? Informar horário"). Por quê: pedido do Gabriel (2026-12-03): o campo com o horário já deve estar na tela.
 O campo vem com a hora de agora. Se a CME não mexer, o retorno vale a hora do clique; se mudar, vale o horário digitado.
