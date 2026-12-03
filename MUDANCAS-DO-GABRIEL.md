@@ -21,6 +21,20 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-03, Gabriel: CME: travas contra "ir só clicando" (observação obrigatória, evidência, confirmações) — v4.89.408
+Onde: `index.html`, bloco CME: `_cmeFaltaParaConcluir`, `_cmeExigeEvid`, `cmeFluxoConcluir`, `cmeFluxoDecisao`, `cmeSalvarNovo`, `cmeEncerrar`, `cmeEncaminhar` e os textos do formulário do passo ativo. Por quê: dava para concluir cada etapa do Padrão sem escrever nada, então o registro não provava que o passo aconteceu.
+O que trava agora (nada disso precisa de SQL):
+- Concluir etapa: exige devolutiva de pelo menos 5 letras OU um print/foto anexado.
+- Etapas "Solicitar evidência ao motorista" (M06, M12, M15, M16): sem print/foto anexado não conclui.
+- Etapa de espera do cliente (M11 e M13) encerrada antes do prazo: exige explicar o motivo (10 letras).
+- Decisão (Sim/Não etc.): pergunta "Confirma a resposta X?" antes de gravar, porque a etapa não volta.
+- Novo chamado: descrição de pelo menos 10 letras; avisa se o pedido não existe na base (sem cliente/carga) e pergunta se quer abrir mesmo assim; avisa se já existe chamado aberto para o mesmo pedido.
+- Modo livre: encerrar e encaminhar exigem texto de pelo menos 10 letras.
+Como desfazer: reverter este commit.
+Pendente/risco: mais cliques por etapa (é o objetivo); se a CME achar pesado, os limites de letras (`_CME_MIN_OBS`, `_CME_MIN_OBS_ANTES`) e a lista de travas podem ser afrouxados. O texto mínimo não prova que o conteúdo é verdadeiro, só impede o "vazio".
+Banco: nenhuma linha nem estrutura alterada.
+
+
 ## 2026-12-02, Gabriel: CME: "onde o setor atua" (CD / Rota / Apoio / CME) e tipo de espera de cada etapa — v4.89.407
 Onde: `index.html`, bloco CME: constantes `_CME_LOCAIS`, `_CME_LOCAL_PADRAO`, funções `_cmeLocalDe`, `_cmeTipoEspera`, `_cmeLocalSelectHtml`; janela Setores ganhou a coluna "Onde atua?" (lista CD / Rota / Apoio / CME) e `cmeSalvarSetores` grava `local` só nas linhas que mudaram; as 3 etapas do Padrão que são espera do cliente (M11 passos 1 e 3, M13 passo 3) ganharam `espera:'CLIENTE'` e mostram o aviso "Espera do cliente: esse tempo não conta para nenhum setor"; toda etapa nova grava `tipo_espera` (CLIENTE nessas, CME nos passos da própria CME, SETOR nos demais e no modo livre). Migração: bloco 1.4 do `supabase/migrations/20261202_cme_confiabilidade.sql` (colunas `cme_setores.local` e `cme_etapas.tipo_espera`, com valores iniciais só onde está vazio: CD = armazem, cftv, fiscal, sup_seguros, aux_devolucao, distribuicao; APOIO = comercial, financeiro, vendedor, andersson).
 Motorista, Cliente (Rota) e CME (CME) não são linhas de `cme_setores`: a tela usa esse padrão direto. Logística, Mercado e Qualidade ficam sem local até alguém escolher (o pedido não os cita).

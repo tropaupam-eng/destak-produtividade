@@ -10570,7 +10570,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.407';
+const APP_VERSION = '4.89.408';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -21584,13 +21584,13 @@ function _cmePassoAtivoHtml(c, e, passo){
   } else {
     h += '<div class="cme-mut">Em andamento há ' + _cmeHa(e.iniciado_em) + '</div>';
   }
-  h += '<div class="cme-lab" style="margin:10px 0 4px">Evidência (print / foto)</div>' +
+  h += '<div class="cme-lab" style="margin:10px 0 4px">Evidência (print / foto)' + (_cmeExigeEvid(passo) ? ' <span style="color:#dc2626">* obrigatória nesta etapa</span>' : '') + '</div>' +
     '<div id="cme-evid-thumbs-' + e.id + '">' + _cmeEvidThumbsHtml(e.id, e.evidencias || []) + '</div>' +
     '<label class="cme-btn" style="display:inline-flex;cursor:pointer">📎 Anexar print/foto' +
       '<input type="file" accept="image/*" multiple style="display:none" onchange="cmeAnexarEvidencia(\'' + e.id + '\', this)">' +
     '</label> <span class="cme-mut" id="cme-evid-status-' + e.id + '"></span>';
   h += '<div class="cme-form" style="margin-top:8px">' +
-    '<label class="cme-full">Devolutiva / observação' + (passo.tipo === 'decisao' ? ' (opcional)' : '') + '<textarea class="cme-in" id="cme-fx-resp" rows="2" placeholder="Quando vier a resposta, escreva aqui o que foi tratado"></textarea></label>';
+    '<label class="cme-full">Devolutiva / observação ' + (passo.tipo === 'decisao' ? '(opcional)' : '* <span class="cme-mut">(obrigatória: escreva o que foi tratado ou anexe o print/foto)</span>') + '<textarea class="cme-in" id="cme-fx-resp" rows="2" placeholder="Quando vier a resposta, escreva aqui o que foi tratado"></textarea></label>';
   if(passo.tipo === 'decisao'){
     h += '<div class="cme-full cme-opcoes">' + passo.opcoes.map((o,i) => '<button class="cme-btn pri" onclick="cmeFluxoDecisao(\'' + c.id + '\',' + i + ')">' + escapeHtml(o.label) + '</button>').join('') + '</div>';
   } else {
@@ -21633,15 +21633,49 @@ async function _cmeAvancarFluxoScript(id, opcaoIdx, nota){
   }
   await cmeCarregar(); cmeRender();
 }
+// ── Travas (poka-yoke): sem isso dava para só ir clicando "Concluir" e a etapa ficava registrada sem nenhuma prova de que aconteceu ──
+const _CME_MIN_OBS = 5;          // letras mínimas da devolutiva
+const _CME_MIN_OBS_ANTES = 10;   // idem, quando encerra uma espera antes do prazo
+// Passos que pedem evidência ("Solicitar evidência ao motorista"): sem o print/foto anexado não conclui.
+const _cmeExigeEvid = passo => /solicitar evid[eê]ncia/i.test(passo?.oque || '');
+// Devolve o texto do erro (o que falta) ou null se pode concluir.
+function _cmeFaltaParaConcluir(etapa, passo, nota, ehDecisao){
+  const nEvid = (etapa.evidencias || []).length;
+  if(_cmeExigeEvid(passo) && !nEvid) return 'Anexe o print/foto: esta etapa exige evidência.';
+  if(ehDecisao) return null;   // na decisão o registro é a própria escolha (a anotação é opcional)
+  if(passo.espera === 'CLIENTE' && passo.prazo){
+    const falta = new Date(etapa.iniciado_em).getTime() + passo.prazo * 60000 - Date.now();
+    if(falta > 0 && nota.length < _CME_MIN_OBS_ANTES) return 'Faltam ' + _cmeDur(falta, true) + ' para o prazo de ' + passo.prazo + ' min. Para encerrar a espera antes, explique o motivo (pelo menos ' + _CME_MIN_OBS_ANTES + ' letras).';
+  }
+  if(nota.length < _CME_MIN_OBS && !nEvid) return 'Escreva a devolutiva (o que foi tratado, pelo menos ' + _CME_MIN_OBS + ' letras) ou anexe o print/foto.';
+  return null;
+}
 async function cmeFluxoConcluir(id){
   await _cmeAcao(async () => {
+    const c = _CME.chamados.find(x => x.id === id);
+    const etapa = c && _cmeEtapaAtiva(c);
+    const passo = etapa && _cmePassoDef(_cmeEtapaFluxoCod(etapa, c), etapa.numero_sequencia);
     const nota = (document.getElementById('cme-fx-resp')?.value || '').trim();
+    if(etapa && passo){
+      const falta = _cmeFaltaParaConcluir(etapa, passo, nota, false);
+      if(falta){ showToast(falta, 'warning'); document.getElementById('cme-fx-resp')?.focus(); return; }
+    }
     await _cmeAvancarFluxoScript(id, null, nota);
   });
 }
 async function cmeFluxoDecisao(id, idx){
   await _cmeAcao(async () => {
+    const c = _CME.chamados.find(x => x.id === id);
+    const etapa = c && _cmeEtapaAtiva(c);
+    const passo = etapa && _cmePassoDef(_cmeEtapaFluxoCod(etapa, c), etapa.numero_sequencia);
     const nota = (document.getElementById('cme-fx-resp')?.value || '').trim();
+    if(etapa && passo){
+      const falta = _cmeFaltaParaConcluir(etapa, passo, nota, true);
+      if(falta){ showToast(falta, 'warning'); return; }
+      const op = passo.opcoes?.[idx];
+      // a escolha define o caminho do chamado e a etapa não volta: pergunta antes, para não gravar um clique errado
+      if(op && !confirm('Confirma a resposta "' + op.label + '"?\n\n' + passo.oque + '\n\nDepois de confirmar não dá para voltar esta etapa.')) return;
+    }
     await _cmeAvancarFluxoScript(id, idx, nota);
   });
 }
@@ -21725,7 +21759,7 @@ async function cmeEncerrar(id){
     const c = _CME.chamados.find(x => x.id === id);
     const status = document.getElementById('cme-e-res')?.value || 'resolvido';
     const txt = (document.getElementById('cme-e-txt')?.value || '').trim();
-    if(!txt){ showToast('Escreva o que foi resolvido (ou por que ficou sem solução)', 'warning'); document.getElementById('cme-e-txt')?.focus(); return; }
+    if(txt.length < 10){ showToast('Escreva o que foi resolvido (ou por que ficou sem solução): pelo menos 10 letras', 'warning'); document.getElementById('cme-e-txt')?.focus(); return; }
     const agora = new Date().toISOString();
     await supaFetch('cme_chamados?id=eq.' + id, { method:'PATCH', body: JSON.stringify({ status, encerrado_em:agora, encerrado_por:_cmeUsuario(), resolucao:txt }) });
     const etapa = c && _cmeEtapaAtiva(c);
@@ -21758,7 +21792,7 @@ async function cmeEncaminhar(id){
     const prazo = _cmeLerPrazoCampo('cme-enc-prazo');
     if(prazo === undefined){ showToast('Prazo do novo setor: de 1 a 10079 minutos, ou deixe vazio para ficar sem prazo', 'warning'); return; }
     const obs = (document.getElementById('cme-enc-obs')?.value || '').trim();
-    if(!obs){ showToast('Escreva o que foi passado para o outro setor', 'warning'); document.getElementById('cme-enc-obs')?.focus(); return; }
+    if(obs.length < 10){ showToast('Escreva o que foi passado para o outro setor: pelo menos 10 letras', 'warning'); document.getElementById('cme-enc-obs')?.focus(); return; }
     const atual = _cmeEtapaAtiva(c);
     const agora = new Date().toISOString();
     if(atual) await supaFetch('cme_etapas?id=eq.' + atual.id, { method:'PATCH', body: JSON.stringify({ encerrado_em:agora, encaminhado_para:novoSetor, observacao_saida:obs }) });
@@ -21798,7 +21832,7 @@ async function cmeNovoChamado(){
       '<label>Prazo para o retorno (min) <span class="cme-mut">opcional</span><input class="cme-in" id="cme-n-prazo" type="number" min="1" max="10079" placeholder="sem prazo"></label>' +
     '</div></div>' +
     '<div class="cme-full cme-mut" id="cme-n-info"></div>' +
-    '<label class="cme-full">Descrição do problema<textarea class="cme-in" id="cme-n-desc" rows="3" placeholder="O que aconteceu"></textarea></label>' +
+    '<label class="cme-full">Descrição do problema * <span class="cme-mut">(pelo menos 10 letras)</span><textarea class="cme-in" id="cme-n-desc" rows="3" placeholder="O que aconteceu"></textarea></label>' +
     '<div class="cme-full cme-acoes"><button class="cme-btn" onclick="cmeFecharModal()">Cancelar</button><button class="cme-btn pri" onclick="cmeSalvarNovo()">Abrir chamado</button></div></div>');
   document.getElementById('cme-n-ped')?.focus();
 }
@@ -21891,8 +21925,14 @@ async function cmeSalvarNovo(){
     if(acion && acion.erro){ showToast(acion.erro, 'warning'); document.getElementById('cme-n-acion')?.focus(); return; }
     const acionObs = (document.getElementById('cme-n-acion-obs')?.value || '').trim();
     if(acion && acion.minutosAtras > _CME_ACION_JUSTIF_MIN && !acionObs){ showToast('Escreva por que o chamado só foi aberto agora', 'warning'); document.getElementById('cme-n-acion-obs')?.focus(); return; }
+    if(desc.length < 10){ showToast('Descreva o problema (pelo menos 10 letras)', 'warning'); document.getElementById('cme-n-desc')?.focus(); return; }
     if(!_CME.novo?.buscou) await cmeBuscarPedido();
     const n = _CME.novo || {};
+    // pedido digitado errado vira chamado "sem dono": pergunta se o pedido não foi achado na base
+    if(n.cliente == null && n.carga == null && !confirm('O pedido ' + pedido + ' não foi encontrado na base de pedidos (sem cliente nem carga).\n\nConfira o número. Abrir o chamado mesmo assim?')) return;
+    // mesmo pedido já tem chamado aberto: evita chamado duplicado
+    const dup = _CME.chamados.find(x => _cmeEhAberto(x) && String(x.pedido) === String(pedido));
+    if(dup && !confirm('Já existe o chamado #' + dup.numero + ' aberto para o pedido ' + pedido + ' (' + (dup.motivo_nome || 'sem motivo') + ').\n\nAbrir outro mesmo assim?')) return;
     const agora = new Date().toISOString();
     let body, etapaExtra;
     if(cod === 'OUTRO'){
