@@ -10570,7 +10570,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.403';
+const APP_VERSION = '4.89.404';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -20940,6 +20940,90 @@ async function salvarOcorrenciaLanc(){
 //  • Encerrar o chamado NÃO mexe na ocorrência (ela segue alimentando OTIF/relatórios do jeito que já era).
 // ══════════════════════════════════════════════════════════════════════════
 const _CME = { chamados:[], tent:{}, etapas:{}, setores:[], statusF:'abertos', setorF:'', busca:'', aberto:null, ocupado:false, carregando:false, novo:null, erro:null };
+
+// ── Log de uso e falhas da aba CME (v4.89.404, 2026-12-03) ─────────────────────────────────────────
+// Pedido do usuário: registrar tudo que travar/falhar na aba CME para analisar no fim do dia.
+// Grava em cme_log_uso (envio em lote a cada 4 s, nunca atrapalha a tela; se o envio falhar, descarta).
+// tipo: acao (ação do usuário, com duração) | falha_acao (ação deu erro) | clique_ignorado (clique descartado porque
+// outra ação estava rodando — é assim que "o botão não faz nada" aparece) | falha_rede (chamada cme_* deu erro/timeout)
+// | lento (chamada cme_* >= 3 s) | carga (carregar chamados, com duração) | travada (tela congelada >= 1 s, só com a aba aberta)
+// | erro_js (erro de JavaScript com a aba aberta) | abriu_aba | conexao (ficou offline/online).
+// Consultar: select criado_em at time zone 'America/Bahia', tipo, acao, usuario, duracao_ms, mensagem from cme_log_uso order by criado_em desc;
+const _CMELOG = { fila:[], sessao:Math.random().toString(36).slice(2,10), timer:null, enviando:false, falhas:0 };
+const _CME_LENTO_MS = 3000;
+function _cmeLogAtiva(){ try{ const p = document.getElementById('page-cme'); return !!(p && p.offsetParent); }catch(_){ return false; } }
+function cmeLog(tipo, acao, extra){
+  try{
+    extra = extra || {};
+    _CMELOG.fila.push({
+      sessao: _CMELOG.sessao,
+      usuario: (typeof USUARIO_LOGADO !== 'undefined' && USUARIO_LOGADO && (USUARIO_LOGADO.nome || USUARIO_LOGADO.id)) || null,
+      versao: (typeof APP_VERSION !== 'undefined') ? APP_VERSION : null,
+      tipo: tipo, acao: acao || null,
+      chamado_numero: extra.numero != null ? (Number(extra.numero) || null) : null,
+      ok: extra.ok == null ? null : !!extra.ok,
+      duracao_ms: extra.ms != null ? Math.round(extra.ms) : null,
+      mensagem: extra.msg ? String(extra.msg).slice(0, 500) : null,
+      contexto: extra.ctx || null,
+      criado_em: new Date().toISOString()
+    });
+    if(_CMELOG.fila.length > 200) _CMELOG.fila.splice(0, 100);
+    if(!_CMELOG.timer) _CMELOG.timer = setTimeout(cmeLogEnviar, 4000);
+  }catch(_){}
+}
+async function cmeLogEnviar(){
+  _CMELOG.timer = null;
+  if(_CMELOG.enviando || !_CMELOG.fila.length) return;
+  const lote = _CMELOG.fila.splice(0, 50);
+  _CMELOG.enviando = true;
+  try{
+    await supaFetch('cme_log_uso', { method:'POST', prefer:'return=minimal', _quiet:true, body: JSON.stringify(lote) });
+    _CMELOG.falhas = 0;
+  }catch(_){
+    if(++_CMELOG.falhas <= 3) _CMELOG.fila.unshift(...lote);
+  }finally{
+    _CMELOG.enviando = false;
+    if(_CMELOG.fila.length && !_CMELOG.timer) _CMELOG.timer = setTimeout(cmeLogEnviar, 4000);
+  }
+}
+// ao fechar/esconder a aba do navegador, tenta mandar o que sobrou (keepalive sobrevive ao fechamento)
+function _cmeLogDescarga(){
+  try{
+    if(!_CMELOG.fila.length) return;
+    const lote = _CMELOG.fila.splice(0, 50);
+    fetch(SUPA_URL + '/rest/v1/cme_log_uso', { method:'POST', keepalive:true,
+      headers:{ apikey:SUPA_KEY, 'Authorization':'Bearer ' + SUPA_KEY, 'Content-Type':'application/json', 'Prefer':'return=minimal' },
+      body: JSON.stringify(lote) }).catch(()=>{});
+  }catch(_){}
+}
+window.addEventListener('pagehide', _cmeLogDescarga);
+document.addEventListener('visibilitychange', () => { if(document.hidden) _cmeLogDescarga(); });
+window.addEventListener('error', e => {
+  if(!_cmeLogAtiva()) return;
+  cmeLog('erro_js', 'window.onerror', { ok:false, msg:e.message, ctx:{ arquivo:e.filename, linha:e.lineno, coluna:e.colno, stack:((e.error && e.error.stack) || '').slice(0, 1500) } });
+});
+window.addEventListener('unhandledrejection', e => {
+  if(!_cmeLogAtiva()) return;
+  const r = e.reason;
+  cmeLog('erro_js', 'promise_rejeitada', { ok:false, msg:(r && r.message) || String(r), ctx:{ stack:((r && r.stack) || '').slice(0, 1500) } });
+});
+window.addEventListener('offline', () => { if(_cmeLogAtiva()) cmeLog('conexao', 'offline', { ok:false }); });
+window.addEventListener('online',  () => { if(_cmeLogAtiva()) cmeLog('conexao', 'online',  { ok:true }); });
+// tela congelada: tarefas longas do navegador (>= 1 s) enquanto a aba CME está aberta
+try{
+  if(window.PerformanceObserver && (PerformanceObserver.supportedEntryTypes || []).indexOf('longtask') >= 0){
+    new PerformanceObserver(list => {
+      if(!_cmeLogAtiva()) return;
+      list.getEntries().forEach(en => { if(en.duration >= 1000) cmeLog('travada', 'tarefa_longa', { ok:false, ms:en.duration, ctx:{ acao_em_andamento:_CME.ocupadoAcao || null, carregando:!!_CME.carregando } }); });
+    }).observe({ entryTypes:['longtask'] });
+  } else {
+    let ult = Date.now();
+    setInterval(() => {
+      const agora = Date.now(), d = agora - ult; ult = agora;
+      if(!document.hidden && d > 3000 && _cmeLogAtiva()) cmeLog('travada', 'relogio_atrasado', { ok:false, ms:d - 1000 });
+    }, 1000);
+  }
+}catch(_){}
 const _CME_CANAIS = { ligacao:'Ligação', whatsapp:'WhatsApp', presencial:'Presencial', email:'E-mail', outro:'Outro' };
 
 // ── Padrão de Gestão da CME (PDF "Padrão de Gestão CME", rev. 00) ──
@@ -21204,8 +21288,9 @@ async function cmeAtualizarBadge(){
 
 // ── carga de dados ──
 async function cmeCarregar(){
-  if(_CME.carregando) return;
-  _CME.carregando = true;
+  if(_CME.carregando){ cmeLog('clique_ignorado', 'carregar_em_andamento', { ok:false, ms:Date.now() - (_CME.carregandoDesde || Date.now()) }); return; }
+  _CME.carregando = true; _CME.carregandoDesde = Date.now();
+  const _t0 = performance.now();
   try{
     const desde = encodeURIComponent(new Date(Date.now() - 30*86400000).toISOString());
     const [abertos, fechados, setores] = await Promise.all([
@@ -21234,17 +21319,21 @@ async function cmeCarregar(){
   }catch(e){
     _CME.erro = e.message || String(e);
   }finally{
-    _CME.carregando = false;
+    _CME.carregando = false; _CME.carregandoDesde = 0;
+    cmeLog('carga', 'carregar_chamados', { ok:!_CME.erro, ms:performance.now() - _t0, msg:_CME.erro || null, ctx:{ chamados:_CME.chamados.length } });
   }
   cmeAtualizarBadge();
 }
 
 async function cmeAbrirPagina(){
+  const _tAb = performance.now();
+  try{ const cn = navigator.connection || {}; cmeLog('abriu_aba', 'cme', { ok:true, ctx:{ online:navigator.onLine, rede:cn.effectiveType || null, rtt_ms:cn.rtt ?? null, tela:window.innerWidth + 'x' + window.innerHeight } }); }catch(_){}
   const el = document.getElementById('cme-conteudo');
   if(el && !_CME.chamados.length) el.innerHTML = '<div class="cme-vazio">Carregando chamados...</div>';
   if(!_ocorrMotivosCache.length) _ocorrCarregarMotivosSelect();
   await cmeCarregar();
   cmeRender();
+  cmeLog('acao', 'abrir_aba_completa', { ok:!_CME.erro, ms:performance.now() - _tAb });
 }
 async function cmeAtualizar(){ await cmeCarregar(); cmeRender(); }
 
@@ -21511,7 +21600,9 @@ async function cmeAnexarEvidencia(etapaId, inputEl){
   if(statusEl) statusEl.textContent = 'Enviando ' + files.length + (files.length === 1 ? ' arquivo...' : ' arquivos...');
   try{
     const urls = [];
+    const _tUp = performance.now();
     for(const f of files) urls.push(await _cmeUploadEvidencia(f));
+    cmeLog('acao', 'upload_evidencia', { ok:true, ms:performance.now() - _tUp, ctx:{ arquivos:files.length, bytes:files.reduce((s, f) => s + (f.size || 0), 0) } });
     const etapa = _cmeAcharEtapa(etapaId);
     const novas = [...(etapa?.evidencias || []), ...urls];
     await supaFetch('cme_etapas?id=eq.' + etapaId, { method:'PATCH', body: JSON.stringify({ evidencias: novas }) });
@@ -21522,6 +21613,7 @@ async function cmeAnexarEvidencia(etapaId, inputEl){
     if(thumbs) thumbs.innerHTML = _cmeEvidThumbsHtml(etapaId, novas);
   }catch(e){
     if(statusEl) statusEl.textContent = '';
+    cmeLog('falha_acao', 'upload_evidencia', { ok:false, msg:(e && e.message) || String(e), ctx:{ arquivos:files.length, bytes:files.reduce((s, f) => s + (f.size || 0), 0) } });
     showToast('Erro ao enviar evidência: ' + (e.message || e), 'warning');
   }
 }
@@ -21603,13 +21695,13 @@ async function _cmeAvancarFluxoScript(id, opcaoIdx, nota){
   await cmeCarregar(); cmeRender();
 }
 async function cmeFluxoConcluir(id){
-  await _cmeAcao(async () => {
+  await _cmeAcao('cmeFluxoConcluir' + '|' + id, async () => {
     const nota = (document.getElementById('cme-fx-resp')?.value || '').trim();
     await _cmeAvancarFluxoScript(id, null, nota);
   });
 }
 async function cmeFluxoDecisao(id, idx){
-  await _cmeAcao(async () => {
+  await _cmeAcao('cmeFluxoDecisao' + '|' + id, async () => {
     const nota = (document.getElementById('cme-fx-resp')?.value || '').trim();
     await _cmeAvancarFluxoScript(id, idx, nota);
   });
@@ -21651,15 +21743,28 @@ function _cmeDetalheHtmlLivre(c, t){
 }
 
 // ── ações ──
-async function _cmeAcao(fn){
-  if(_CME.ocupado) return;
-  _CME.ocupado = true;
-  try{ await fn(); }
-  catch(e){ showToast('Erro: ' + (e.message || e), 'warning'); }
-  finally{ _CME.ocupado = false; }
+async function _cmeAcao(nome, fn){
+  if(typeof nome === 'function'){ fn = nome; nome = 'acao'; }   // compatível com chamadas antigas sem nome
+  const partes = String(nome || 'acao').split('|');
+  const acao = partes[0], idCh = partes[1] || null;
+  const numero = idCh ? (_CME.chamados.find(x => x.id === idCh)?.numero ?? null) : null;
+  if(_CME.ocupado){
+    cmeLog('clique_ignorado', acao, { ok:false, numero, ms:Date.now() - (_CME.ocupadoDesde || Date.now()), ctx:{ ocupada_por:_CME.ocupadoAcao || null } });
+    return;
+  }
+  _CME.ocupado = true; _CME.ocupadoDesde = Date.now(); _CME.ocupadoAcao = acao;
+  const t0 = performance.now();
+  try{
+    await fn();
+    cmeLog('acao', acao, { ok:true, numero, ms:performance.now() - t0 });
+  }catch(e){
+    cmeLog('falha_acao', acao, { ok:false, numero, ms:performance.now() - t0, msg:(e && e.message) || String(e), ctx:{ stack:((e && e.stack) || '').slice(0, 1500) } });
+    showToast('Erro: ' + (e.message || e), 'warning');
+  }
+  finally{ _CME.ocupado = false; _CME.ocupadoDesde = 0; _CME.ocupadoAcao = null; }
 }
 async function cmeSalvarTentativa(id){
-  await _cmeAcao(async () => {
+  await _cmeAcao('cmeSalvarTentativa' + '|' + id, async () => {
     const c = _CME.chamados.find(x => x.id === id);
     if(!c || !_cmeEhAberto(c)) return;
     const contato = (document.getElementById('cme-t-contato')?.value || '').trim();
@@ -21675,7 +21780,7 @@ async function cmeSalvarTentativa(id){
   });
 }
 async function cmeSalvarPrazo(id){
-  await _cmeAcao(async () => {
+  await _cmeAcao('cmeSalvarPrazo' + '|' + id, async () => {
     const c = _CME.chamados.find(x => x.id === id);
     if(!c || !_cmeEhAberto(c)) return;
     const v = parseInt(document.getElementById('cme-p-min')?.value, 10);
@@ -21690,7 +21795,7 @@ async function cmeSalvarPrazo(id){
   });
 }
 async function cmeEncerrar(id){
-  await _cmeAcao(async () => {
+  await _cmeAcao('cmeEncerrar' + '|' + id, async () => {
     const c = _CME.chamados.find(x => x.id === id);
     const status = document.getElementById('cme-e-res')?.value || 'resolvido';
     const txt = (document.getElementById('cme-e-txt')?.value || '').trim();
@@ -21705,7 +21810,7 @@ async function cmeEncerrar(id){
   });
 }
 async function cmeReabrir(id){
-  await _cmeAcao(async () => {
+  await _cmeAcao('cmeReabrir' + '|' + id, async () => {
     const c = _CME.chamados.find(x => x.id === id);
     const etapa = c && _cmeEtapaAtiva(c);
     const n = (_CME.tent[id] || []).filter(x => !etapa || x.etapa_id === etapa.id).length;
@@ -21718,7 +21823,7 @@ async function cmeReabrir(id){
 // ── encaminhar pra outro setor: fecha a etapa atual e abre uma nova, com
 // cronômetro próprio (pedido do usuário, 2026-11-25) ──
 async function cmeEncaminhar(id){
-  await _cmeAcao(async () => {
+  await _cmeAcao('cmeEncaminhar' + '|' + id, async () => {
     const c = _CME.chamados.find(x => x.id === id);
     if(!c || !_cmeEhAberto(c)) return;
     const novoSetor = document.getElementById('cme-enc-setor')?.value || '';
@@ -21818,7 +21923,7 @@ async function cmeBuscarPedido(){
   cmeMostrarResp();
 }
 async function cmeSalvarNovo(){
-  await _cmeAcao(async () => {
+  await _cmeAcao('cmeSalvarNovo', async () => {
     const pedido = (document.getElementById('cme-n-ped')?.value || '').trim();
     const cod = document.getElementById('cme-n-mot')?.value || '';
     const desc = (document.getElementById('cme-n-desc')?.value || '').trim();
@@ -21865,7 +21970,7 @@ function cmeSetores(){
     '<div class="cme-acoes" style="margin-top:14px"><button class="cme-btn" onclick="cmeFecharModal()">Cancelar</button><button class="cme-btn pri" onclick="cmeSalvarSetores()">Salvar</button></div>');
 }
 async function cmeSalvarSetores(){
-  await _cmeAcao(async () => {
+  await _cmeAcao('cmeSalvarSetores', async () => {
     const mudou = {};
     document.querySelectorAll('#cme-modal [data-setor]').forEach(i => {
       const s = i.dataset.setor, v = i.value.trim() || null, atual = _cmeSetor(s) || {};
@@ -58039,6 +58144,20 @@ function _supaTtl(path, tab){
 function _supaParse(txt){ try{ return JSON.parse(txt); }catch(_){ return null; } }
 window._supaCacheLimpar = function(){ _supaCacheMem.clear(); _supaEmVoo.clear(); _supaGenGlobal++; };
 async function supaFetch(path, opts={}, _tentativa=1){
+  const tab0 = _supaTabelaDe(path);
+  if(tab0.indexOf('cme_') !== 0 || tab0 === 'cme_log_uso') return _supaFetchCore(path, opts, _tentativa);
+  const _m = String((opts && opts.method) || 'GET').toUpperCase(), _t0 = performance.now();
+  try{
+    const r = await _supaFetchCore(path, opts, _tentativa);
+    const ms = performance.now() - _t0;
+    if(ms >= _CME_LENTO_MS) cmeLog('lento', _m + ' ' + tab0, { ok:true, ms, ctx:{ path:String(path).slice(0, 160) } });
+    return r;
+  }catch(e){
+    cmeLog('falha_rede', _m + ' ' + tab0, { ok:false, ms:performance.now() - _t0, msg:(e && e.message) || String(e), ctx:{ path:String(path).slice(0, 160), online:navigator.onLine } });
+    throw e;
+  }
+}
+async function _supaFetchCore(path, opts={}, _tentativa=1){
   const o = opts || {};
   const metodo = String(o.method || 'GET').toUpperCase();
   const tab = _supaTabelaDe(path);
