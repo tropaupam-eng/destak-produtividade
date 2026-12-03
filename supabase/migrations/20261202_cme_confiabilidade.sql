@@ -139,7 +139,7 @@ CREATE INDEX IF NOT EXISTS cme_acionamentos_chamado_idx ON public.cme_acionament
 CREATE INDEX IF NOT EXISTS cme_acionamentos_etapa_idx   ON public.cme_acionamentos (etapa_id);
 GRANT ALL ON public.cme_acionamentos TO anon, authenticated, service_role;   -- RLS segue desligado, como nas outras tabelas do CME
 
-CREATE OR REPLACE FUNCTION public.cme_hora_servidor_acionamento() RETURNS trigger LANGUAGE plpgsql AS $
+CREATE OR REPLACE FUNCTION public.cme_hora_servidor_acionamento() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
     NEW.acionado_em := now();
@@ -158,7 +158,7 @@ BEGIN
     END IF;
   END IF;
   RETURN NEW;
-END $;
+END $$;
 DROP TRIGGER IF EXISTS cme_hora_servidor ON public.cme_acionamentos;
 CREATE TRIGGER cme_hora_servidor BEFORE INSERT OR UPDATE ON public.cme_acionamentos
   FOR EACH ROW EXECUTE FUNCTION public.cme_hora_servidor_acionamento();
