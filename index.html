@@ -2613,6 +2613,7 @@ body.light-theme{
 .cme-form label{font-size:.75rem;font-weight:700;color:var(--text-muted);display:grid;gap:4px}
 .cme-form .cme-full{grid-column:1/-1}
 .cme-form textarea.cme-in{resize:vertical}
+.cme-btn[disabled]{opacity:.45;cursor:not-allowed}
 .cme-acoes{display:flex;gap:8px;justify-content:flex-end}
 .cme-modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9000;align-items:center;justify-content:center;padding:16px}
 .cme-mbox{background:var(--bg-card);color:var(--text-primary);border:1px solid var(--border);border-radius:14px;padding:20px;width:100%;max-width:640px;max-height:90vh;overflow:auto}
@@ -2630,6 +2631,9 @@ body.light-theme{
 .cme-step-oque{font-weight:700;color:var(--text-primary);font-size:.9rem;margin-bottom:2px}
 .cme-step.active .cme-step-oque{color:#2563eb}
 .cme-acionar-box{background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;border-radius:8px;padding:6px 10px;font-size:.82rem;margin:6px 0}
+.cme-acionar-box .cme-form label{color:#1e3a8a;font-weight:600}
+.cme-acionar-box .cme-mut{color:#334155;font-weight:400;opacity:1}
+.cme-acionar-box .cme-obs{color:#1e293b}
 .cme-opcoes{display:flex;gap:8px;flex-wrap:wrap}
 /* fluxograma do chamado: caixinhas ligadas por seta, só o caminho percorrido */
 .cme-flow{display:flex;flex-wrap:wrap;align-items:center;gap:2px;margin-bottom:14px}
@@ -10570,7 +10574,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.408';
+const APP_VERSION = '4.89.409';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -21129,7 +21133,7 @@ const _cmeFmt = dt => dt ? new Date(dt).toLocaleString('pt-BR',{day:'2-digit',mo
 const _cmeDiaBA = dt => new Date(dt).toLocaleDateString('en-CA',{timeZone:'America/Bahia'});
 function _cmeHa(dt){
   if(!dt) return '';
-  const m = Math.max(0, Math.round((Date.now() - new Date(dt).getTime())/60000));
+  const m = Math.max(0, Math.round((_cmeNow() - new Date(dt).getTime())/60000));
   if(m < 60) return m + ' min';
   const h = Math.floor(m/60);
   if(h < 48) return h + 'h' + (m%60 ? String(m%60).padStart(2,'0') : '');
@@ -21160,6 +21164,24 @@ const _cmeLocalDe = k => _CME.setores.find(x => x.setor === k)?.local || _CME_LO
 // Tipo de espera da etapa: CLIENTE = a CME/motorista esperam o cliente (não conta para nenhum setor); CME = passo da própria CME; SETOR = o resto.
 const _cmeTipoEspera = passo => passo?.espera === 'CLIENTE' ? 'CLIENTE' : (passo?.quem === 'cme' ? 'CME' : 'SETOR');
 const _cmeEtapaTipo = () => _cmeMigOk();
+// ── Relógio do computador x relógio do servidor ──
+// Os horários gravados já são os do servidor (gatilhos do banco), mas o cronômetro e os campos "agora" usam o relógio do PC.
+// Aqui medimos a diferença (cabeçalho Date da resposta do Supabase) e corrigimos tudo que a tela mostra e preenche.
+_CME.relogioOff = 0; _CME.relogioOk = false;   // relogioOff = servidor - PC, em ms
+const _cmeNow = () => Date.now() + (_CME.relogioOff || 0);
+async function _cmeCalibrarRelogio(){
+  try{
+    const t0 = Date.now();
+    const r = await fetch(SUPA_URL + '/rest/v1/cme_setores?select=setor&limit=1', { headers:{ apikey:SUPA_KEY } });
+    const d = r.headers.get('Date'), t1 = Date.now();
+    if(d && !isNaN(new Date(d).getTime())){ _CME.relogioOff = new Date(d).getTime() + 500 - (t0 + t1) / 2; _CME.relogioOk = true; }   // +500 ms: o cabeçalho Date vem sem frações de segundo
+  }catch(e){}
+}
+function _cmeAvisoRelogio(){
+  if(!_CME.relogioOk || Math.abs(_CME.relogioOff) < 120000) return '';
+  const m = Math.round(Math.abs(_CME.relogioOff) / 60000);
+  return '<div class="cme-aviso" style="margin-bottom:10px;padding:8px 12px;border-radius:8px">⚠ O relógio deste computador está <b>' + m + ' min ' + (_CME.relogioOff > 0 ? 'ATRASADO' : 'ADIANTADO') + '</b> em relação ao servidor. O Cronos corrige os horários que mostra e grava, mas ajuste o relógio do Windows (Configurações › Hora e idioma › Sincronizar agora).</div>';
+}
 // O SQL da migração 20261202 já foi rodado? (a coluna cme_setores.local só existe depois dele). Se não, "sem prazo" ainda é gravado como 10080,
 // porque antes da migração a coluna prazo_min pode não aceitar vazio.
 const _cmeMigOk = () => (_CME.setores || []).some(x => 'local' in x);
@@ -21182,11 +21204,11 @@ function _cmeDur(ms, arredondaCima){
 function _cmePrazoInfo(c){
   const venc = _cmeVenceEm(c);
   if(venc == null) return null;
-  const r = venc - Date.now();
+  const r = venc - _cmeNow();
   if(r >= 0) return { cls: r <= 120000 ? 'warn' : 'ok', txt: 'Retorno em ' + _cmeDur(r, true) };
   return { cls:'late', txt:'Retorno atrasado há ' + _cmeDur(-r, false) };
 }
-const _cmeAtrasado = c => { const v = _cmeVenceEm(c); return _cmeEhAberto(c) && v != null && v < Date.now(); };
+const _cmeAtrasado = c => { const v = _cmeVenceEm(c); return _cmeEhAberto(c) && v != null && v < _cmeNow(); };
 function cmeAtualizarPrazos(){
   document.querySelectorAll('#page-cme .cme-prazo[data-id]').forEach(el => {
     const c = _CME.chamados.find(x => x.id === el.dataset.id);
@@ -21236,7 +21258,7 @@ async function cmeCarregar(){
   if(_CME.carregando) return;
   _CME.carregando = true;
   try{
-    const desde = encodeURIComponent(new Date(Date.now() - 30*86400000).toISOString());
+    const desde = encodeURIComponent(new Date(_cmeNow() - 30*86400000).toISOString());
     const [abertos, fechados, setores] = await Promise.all([
       supaFetch('cme_chamados?status=in.(aberto,em_tratativa)&origem=eq.manual&order=aberto_em.asc&limit=1000') || [],
       supaFetch('cme_chamados?status=in.(resolvido,sem_solucao)&origem=eq.manual&encerrado_em=gte.' + desde + '&order=encerrado_em.desc&limit=500') || [],
@@ -21247,17 +21269,21 @@ async function cmeCarregar(){
     const ids = _CME.chamados.map(c=>c.id);
     _CME.tent = {};
     _CME.etapas = {};
+    _CME.acion = {};
     for(let i=0; i<ids.length; i+=60){
       const lote = ids.slice(i,i+60).join(',');
-      const [rows, etapas] = await Promise.all([
+      const [rows, etapas, acions] = await Promise.all([
         supaFetch('cme_tentativas?chamado_id=in.(' + lote + ')&order=tentativa_em.asc&limit=5000') || [],
         // order por criado_em (não numero_sequencia): o Fluxo de Devolução reinicia a
         // numeração em 1, então ordenar por numero_sequencia bagunçaria a ordem
         // cronológica real das etapas sempre que um motivo entra nele.
         supaFetch('cme_etapas?chamado_id=in.(' + lote + ')&order=criado_em.asc&limit=2000') || [],
+        // acionamentos por área (existe só depois do SQL 20261202; se der erro, segue sem eles)
+        _cmeMigOk() ? (supaFetch('cme_acionamentos?chamado_id=in.(' + lote + ')&order=acionado_em.asc&limit=5000').catch(() => []) || []) : [],
       ]);
       rows.forEach(t => { (_CME.tent[t.chamado_id] = _CME.tent[t.chamado_id] || []).push(t); });
       etapas.forEach(e => { (_CME.etapas[e.chamado_id] = _CME.etapas[e.chamado_id] || []).push(e); });
+      (acions || []).forEach(a => { (_CME.acion[a.etapa_id] = _CME.acion[a.etapa_id] || []).push(a); });
     }
     _CME.erro = null;
   }catch(e){
@@ -21272,7 +21298,7 @@ async function cmeAbrirPagina(){
   const el = document.getElementById('cme-conteudo');
   if(el && !_CME.chamados.length) el.innerHTML = '<div class="cme-vazio">Carregando chamados...</div>';
   if(!_ocorrMotivosCache.length) _ocorrCarregarMotivosSelect();
-  await cmeCarregar();
+  await Promise.all([cmeCarregar(), _cmeCalibrarRelogio()]);
   cmeRender();
 }
 async function cmeAtualizar(){ await cmeCarregar(); cmeRender(); }
@@ -21329,14 +21355,14 @@ function cmeRender(){
     abertos: abertos.length,
     semTent: abertos.filter(c => c.status === 'aberto').length,
     trat: abertos.filter(c => c.status === 'em_tratativa').length,
-    parados: abertos.filter(c => Date.now() - new Date(_cmeUltAtiv(c)).getTime() >= 86400000).length,
+    parados: abertos.filter(c => _cmeNow() - new Date(_cmeUltAtiv(c)).getTime() >= 86400000).length,
     hoje: _CME.chamados.filter(c => !_cmeEhAberto(c) && c.encerrado_em && _cmeDiaBA(c.encerrado_em) === hoje).length,
   };
   const lista = _cmeFiltrados();
   const _cmeSetorKeys = [...new Set([...Object.keys(MOTIVO_DEVOLUCAO_SETOR_LABEL), ...Object.keys(_CME_QUEM_LABEL)])];
   const setoresOpts = '<option value="">Todos os setores</option>' + _cmeSetorKeys.map(s => '<option value="' + s + '"' + (_CME.setorF === s ? ' selected' : '') + '>' + escapeHtml(_cmeSetorLabel(s)) + '</option>').join('');
   const seg = (k, t) => '<button class="cme-seg' + (_CME.statusF === k ? ' on' : '') + '" onclick="cmeFiltro(\'statusF\',\'' + k + '\')">' + t + '</button>';
-  let h = '<div class="cme-kpis">' +
+  let h = _cmeAvisoRelogio() + '<div class="cme-kpis">' +
     '<div class="cme-kpi"><span>Em aberto</span><b>' + kpi.abertos + '</b></div>' +
     '<div class="cme-kpi"><span>Sem nenhuma tentativa</span><b style="color:#dc2626">' + kpi.semTent + '</b></div>' +
     '<div class="cme-kpi"><span>Em tratativa</span><b style="color:#b45309">' + kpi.trat + '</b></div>' +
@@ -21385,7 +21411,7 @@ function _cmeCardHtml(c){
   const aberto = _cmeEhAberto(c);
   // Última atividade e "parado há" olham só a etapa (setor) ATUAL — ver _cmeUltAtiv.
   const ultAtivEm = _cmeUltAtiv(c);
-  const parado = aberto && (Date.now() - new Date(ultAtivEm).getTime()) >= 86400000;
+  const parado = aberto && (_cmeNow() - new Date(ultAtivEm).getTime()) >= 86400000;
   const info = [];
   if(c.motivo_nome) info.push(escapeHtml(c.motivo_nome));
   if(c.carga != null) info.push('Carga #' + c.carga);
@@ -21488,9 +21514,9 @@ function _cmeChecklistHtml(c){
     if(done){ fechada = e; fechadaPasso = passo; } else { ativa = e; ativaPasso = passo; }
   });
   tira += '</div>';
-  if(ativa) return tira + _cmeEvidenciasAnterioresHtml(c, ativa.id) + (ativaPasso ? _cmePassoAtivoHtml(c, ativa, ativaPasso) : '<div class="cme-mut">Esse passo é de um fluxo antigo/alterado — encerre e reabra o chamado se precisar continuar.</div>');
+  if(ativa) return tira + _cmeAcionResumoHtml(c) + _cmeEvidenciasAnterioresHtml(c, ativa.id) + (ativaPasso ? _cmePassoAtivoHtml(c, ativa, ativaPasso) : '<div class="cme-mut">Esse passo é de um fluxo antigo/alterado — encerre e reabra o chamado se precisar continuar.</div>');
   // chamado encerrado: sem etapa ativa, mostra só a última concluída (devolutiva final)
-  tira += _cmeEvidenciasAnterioresHtml(c, null);
+  tira += _cmeAcionResumoHtml(c) + _cmeEvidenciasAnterioresHtml(c, null);
   if(fechada && (fechada.encaminhado_para || fechada.observacao_saida)){
     tira += '<div class="cme-obs">' + (fechada.encaminhado_para ? '<b>' + escapeHtml(fechada.encaminhado_para) + '</b>' + (fechada.observacao_saida ? ' — ' : '') : '') + escapeHtml(fechada.observacao_saida || '') + '</div>';
   }
@@ -21520,7 +21546,7 @@ function _cmeEvidThumbsHtml(etapaId, urls, soLeitura){
 }
 async function _cmeUploadEvidencia(file){
   const ext = (file.name.split('.').pop() || 'jpg').toLowerCase();
-  const path = Date.now() + '_' + Math.random().toString(36).slice(2,8) + '.' + ext;
+  const path = _cmeNow() + '_' + Math.random().toString(36).slice(2,8) + '.' + ext;
   const STORAGE_URL = SUPA_URL.replace('/rest/v1','') + '/storage/v1/object/cme-evidencias/' + path;
   const res = await fetch(STORAGE_URL, { method:'POST', headers:{ apikey:SUPA_KEY, 'Authorization':'Bearer ' + SUPA_KEY, 'Content-Type': file.type || 'application/octet-stream', 'x-upsert':'true' }, body:file });
   if(!res.ok){ const err = await res.text(); throw new Error('Storage erro: ' + err); }
@@ -21563,11 +21589,91 @@ async function cmeRemoverEvidencia(etapaId, idx){
   const thumbs = document.getElementById('cme-evid-thumbs-' + etapaId);
   if(thumbs) thumbs.innerHTML = _cmeEvidThumbsHtml(etapaId, novas);
 }
+// ── Acionamento por área: "Acionei" (hora do servidor) e "Área retornou" (hora real informada) ──
+// Poka-yoke: não dá para concluir a etapa sem ter acionado cada área e registrado o retorno (hora, se resolveu no 1º retorno e a resposta).
+const _CME_RETORNO_JUSTIF_MIN = 15;   // retorno registrado mais de 15 min depois de acontecer pede justificativa
+const _cmeAcionDe = (etapaId, k) => ((_CME.acion || {})[etapaId] || []).find(x => x.setor === k) || null;
+function _cmeAreasPendentes(etapa, passo){
+  if(!_cmeMigOk()) return [];
+  return [].concat(passo?.contato || []).filter(Boolean).filter(k => { const a = _cmeAcionDe(etapa.id, k); return !(a && a.retorno_em); });
+}
+function _cmeLerHora(id){
+  const el = document.getElementById(id);
+  if(!el || !el.value) return null;
+  const t = new Date(el.value + ':00-03:00').getTime();
+  return isNaN(t) ? null : t;
+}
+function cmeRetornoHoraMudou(k){
+  const t = _cmeLerHora('cme-ret-hora-' + k);
+  const box = document.getElementById('cme-ret-just-box-' + k);
+  if(box) box.style.display = (t != null && (_cmeNow() - t) / 60000 > _CME_RETORNO_JUSTIF_MIN) ? '' : 'none';
+}
+function _cmeAcionamentosHtml(c, e, contatos){
+  return contatos.map(k => {
+    const s = _cmeSetor(k), a = _cmeAcionDe(e.id, k), nome = escapeHtml(_cmeQuemLabel(k));
+    const quem = (s?.responsavel || s?.contato) ? ' <span class="cme-mut">' + escapeHtml([s.responsavel, s.contato].filter(Boolean).join(' · ')) + '</span>' : ' <span class="cme-mut">contato não cadastrado (botão Setores)</span>';
+    if(!a) return '<div class="cme-acionar-box">Acionar <b>' + nome + '</b>:' + quem +
+      '<div style="margin-top:6px"><button class="cme-btn pri" onclick="cmeAcionei(\'' + e.id + '\',\'' + k + '\')">📞 Acionei ' + nome + '</button> <span class="cme-mut">clique quando ligar ou mandar a mensagem: o relógio da área começa agora</span></div></div>';
+    if(a.retorno_em) return '<div class="cme-acionar-box" style="border-left:3px solid #059669">✓ <b>' + nome + '</b> acionado às ' + _cmeFmt(a.acionado_em) + ' e retornou às ' + _cmeFmt(a.retorno_em) +
+      ' (levou ' + _cmeDur(new Date(a.retorno_em) - new Date(a.acionado_em), false) + ') · resolveu no 1º retorno: <b>' + (a.resolveu_primeiro_retorno ? 'Sim' : 'Não') + '</b>' +
+      (a.retorno_obs ? '<div class="cme-obs">' + escapeHtml(a.retorno_obs) + '</div>' : '') + '</div>';
+    const agora = _cmeNow();
+    return '<div class="cme-acionar-box"><b>' + nome + '</b> acionado às ' + _cmeFmt(a.acionado_em) + ' (há ' + _cmeHa(a.acionado_em) + ')' + (a.acionado_por ? ' por ' + escapeHtml(a.acionado_por) : '') +
+      '<div class="cme-form" style="margin-top:8px">' +
+        '<label>Horário real do retorno *<input class="cme-in cm-data" type="datetime-local" id="cme-ret-hora-' + k + '" value="' + _cmeLocalInput(agora) + '" min="' + _cmeLocalInput(new Date(a.acionado_em).getTime()) + '" max="' + _cmeLocalInput(agora) + '" oninput="cmeRetornoHoraMudou(\'' + k + '\')" onchange="cmeRetornoHoraMudou(\'' + k + '\')"></label>' +
+        '<label>Resolveu no primeiro retorno? *<select class="cme-in" id="cme-ret-res-' + k + '"><option value="">Escolha...</option><option value="sim">Sim</option><option value="nao">Não</option></select></label>' +
+        '<label class="cme-full" id="cme-ret-just-box-' + k + '" style="display:none">Por que o retorno só foi registrado agora? * <span class="cme-mut">(a área respondeu há mais de ' + _CME_RETORNO_JUSTIF_MIN + ' min)</span><input class="cme-in" id="cme-ret-just-' + k + '" maxlength="200" placeholder="Ex.: respondeu pelo WhatsApp e só consegui anotar depois"></label>' +
+        '<label class="cme-full">O que a área respondeu * <span class="cme-mut">(ou anexe o print/foto abaixo)</span><textarea class="cme-in" id="cme-ret-obs-' + k + '" rows="2" placeholder="Ex.: Comercial corrigiu o preço e liberou"></textarea></label>' +
+        '<div class="cme-full cme-acoes"><button class="cme-btn pri" onclick="cmeAreaRetornou(\'' + e.id + '\',\'' + k + '\')">✓ Área retornou</button></div></div></div>';
+  }).join('');
+}
+// Resumo dos acionamentos do chamado (todas as etapas), mostrado no checklist
+function _cmeAcionResumoHtml(c){
+  const lista = (_CME.etapas[c.id] || []).flatMap(e => (_CME.acion || {})[e.id] || []);
+  if(!lista.length) return '';
+  return '<div class="cme-sec"><div class="cme-lab">Acionamentos das áreas</div>' + lista.map(a =>
+    '<div class="cme-mut" style="margin-bottom:4px"><b>' + escapeHtml(_cmeQuemLabel(a.setor)) + '</b> · acionado ' + _cmeFmt(a.acionado_em) + ' · ' +
+    (a.retorno_em ? 'retornou ' + _cmeFmt(a.retorno_em) + ' (levou ' + _cmeDur(new Date(a.retorno_em) - new Date(a.acionado_em), false) + '; resolveu no 1º retorno: ' + (a.resolveu_primeiro_retorno ? 'sim' : 'não') + ')' : 'aguardando retorno há ' + _cmeHa(a.acionado_em)) + '</div>').join('') + '</div>';
+}
+async function cmeAcionei(etapaId, k){
+  await _cmeAcao(async () => {
+    const et = _cmeAcharEtapa(etapaId);
+    if(!et || et.encerrado_em || _cmeAcionDe(etapaId, k)) return;
+    await supaFetch('cme_acionamentos', { method:'POST', body: JSON.stringify({ chamado_id:et.chamado_id, etapa_id:etapaId, setor:k, acionado_por:_cmeUsuario() }) });
+    showToast('Acionamento de ' + _cmeQuemLabel(k) + ' registrado', 'success');
+    await cmeCarregar(); cmeRender();
+  });
+}
+async function cmeAreaRetornou(etapaId, k){
+  await _cmeAcao(async () => {
+    const et = _cmeAcharEtapa(etapaId), a = _cmeAcionDe(etapaId, k);
+    if(!et || !a || a.retorno_em) return;
+    const t = _cmeLerHora('cme-ret-hora-' + k);
+    if(t == null){ showToast('Informe o horário real do retorno', 'warning'); return; }
+    const acMs = new Date(a.acionado_em).getTime();
+    if(t < acMs - 60000){ showToast('O retorno não pode ser antes do acionamento (' + _cmeFmt(a.acionado_em) + ')', 'warning'); return; }
+    if(t > _cmeNow() + 60000){ showToast('O horário do retorno não pode ser no futuro', 'warning'); return; }
+    const res = document.getElementById('cme-ret-res-' + k)?.value;
+    if(!res){ showToast('Responda: resolveu no primeiro retorno?', 'warning'); document.getElementById('cme-ret-res-' + k)?.focus(); return; }
+    const obs = (document.getElementById('cme-ret-obs-' + k)?.value || '').trim();
+    if(obs.length < _CME_MIN_OBS && !(et.evidencias || []).length){ showToast('Escreva o que a área respondeu (pelo menos ' + _CME_MIN_OBS + ' letras) ou anexe o print/foto', 'warning'); document.getElementById('cme-ret-obs-' + k)?.focus(); return; }
+    const atras = (_cmeNow() - t) / 60000;
+    const just = (document.getElementById('cme-ret-just-' + k)?.value || '').trim();
+    if(atras > _CME_RETORNO_JUSTIF_MIN && just.length < 5){ showToast('Explique por que o retorno só foi registrado agora', 'warning'); document.getElementById('cme-ret-just-' + k)?.focus(); return; }
+    await supaFetch('cme_acionamentos?id=eq.' + a.id, { method:'PATCH', body: JSON.stringify({
+      retorno_em:new Date(Math.max(t, acMs)).toISOString(), resolveu_primeiro_retorno: res === 'sim', retorno_obs: obs || null,
+      retorno_justificativa: atras > _CME_RETORNO_JUSTIF_MIN ? just : null, retorno_registrado_por:_cmeUsuario(), retorno_registrado_em:new Date().toISOString() }) });
+    showToast('Retorno de ' + _cmeQuemLabel(k) + ' registrado', 'success');
+    await cmeCarregar(); cmeRender();
+  });
+}
 function _cmePassoAtivoHtml(c, e, passo){
   let h = '<div class="cme-step-oque">' + escapeHtml(passo.oque) + '</div>' +
     '<div class="cme-mut" style="margin-bottom:6px">' + escapeHtml(_cmeQuemLabel(passo.quem)) + ' · iniciado ' + _cmeFmt(e.iniciado_em) + (e.iniciado_por ? ' por ' + escapeHtml(e.iniciado_por) : '') + '</div>';
   const contatos = [].concat(passo.contato || []).filter(Boolean);
-  if(contatos.length){
+  if(contatos.length && _cmeMigOk()){
+    h += _cmeAcionamentosHtml(c, e, contatos);
+  } else if(contatos.length){
     h += contatos.map(k => {
       const s = _cmeSetor(k);
       return '<div class="cme-acionar-box">Acionar <b>' + escapeHtml(_cmeQuemLabel(k)) + '</b>' +
@@ -21577,7 +21683,7 @@ function _cmePassoAtivoHtml(c, e, passo){
   if(passo.espera === 'CLIENTE') h += '<div class="cme-mut" style="margin-bottom:6px"><b>Espera do cliente:</b> esse tempo não conta para nenhum setor.</div>';
   if(passo.prazo){
     const venceEm = new Date(e.iniciado_em).getTime() + passo.prazo * 60000;
-    const r = venceEm - Date.now();
+    const r = venceEm - _cmeNow();
     const cls = r >= 0 ? (r <= 120000 ? 'warn' : 'ok') : 'late';
     const txt = r >= 0 ? ('Tempo restante: ' + _cmeDur(r, true)) : ('Atrasado há ' + _cmeDur(-r, false));
     h += '<div class="cme-pill cme-prazo ' + cls + '">' + txt + ' (prazo do Padrão: ' + passo.prazo + ' min)</div>';
@@ -21590,11 +21696,11 @@ function _cmePassoAtivoHtml(c, e, passo){
       '<input type="file" accept="image/*" multiple style="display:none" onchange="cmeAnexarEvidencia(\'' + e.id + '\', this)">' +
     '</label> <span class="cme-mut" id="cme-evid-status-' + e.id + '"></span>';
   h += '<div class="cme-form" style="margin-top:8px">' +
-    '<label class="cme-full">Devolutiva / observação ' + (passo.tipo === 'decisao' ? '(opcional)' : '* <span class="cme-mut">(obrigatória: escreva o que foi tratado ou anexe o print/foto)</span>') + '<textarea class="cme-in" id="cme-fx-resp" rows="2" placeholder="Quando vier a resposta, escreva aqui o que foi tratado"></textarea></label>';
+    '<label class="cme-full">Devolutiva / observação ' + ((passo.tipo === 'decisao' || (contatos.length && _cmeMigOk())) ? '(opcional)' : '* <span class="cme-mut">(obrigatória: escreva o que foi tratado ou anexe o print/foto)</span>') + '<textarea class="cme-in" id="cme-fx-resp" rows="2" placeholder="Quando vier a resposta, escreva aqui o que foi tratado"></textarea></label>';
   if(passo.tipo === 'decisao'){
     h += '<div class="cme-full cme-opcoes">' + passo.opcoes.map((o,i) => '<button class="cme-btn pri" onclick="cmeFluxoDecisao(\'' + c.id + '\',' + i + ')">' + escapeHtml(o.label) + '</button>').join('') + '</div>';
   } else {
-    h += '<div class="cme-full cme-acoes"><button class="cme-btn pri" onclick="cmeFluxoConcluir(\'' + c.id + '\')">✓ Concluir esta etapa</button></div>';
+    h += '<div class="cme-full cme-acoes"><button class="cme-btn pri"' + (_cmeAreasPendentes(e, passo).length ? ' disabled title="Falta registrar o retorno de cada área acionada"' : '') + ' onclick="cmeFluxoConcluir(\'' + c.id + '\')">✓ Concluir esta etapa</button></div>';
   }
   return h + '</div>';
 }
@@ -21615,7 +21721,7 @@ async function _cmeAvancarFluxoScript(id, opcaoIdx, nota){
     destino = passo.next;
   }
   const agora = new Date().toISOString();
-  await supaFetch('cme_etapas?id=eq.' + etapa.id, { method:'PATCH', body: JSON.stringify({ encerrado_em:agora, encaminhado_para:escolha, observacao_saida: nota || null }) });
+  await supaFetch('cme_etapas?id=eq.' + etapa.id, { method:'PATCH', body: JSON.stringify({ encerrado_em:agora, encaminhado_para:escolha, observacao_saida: nota || null, ...(_cmeMigOk() ? { encerrado_por:_cmeUsuario() } : {}) }) });
   if(destino === 'FIM'){
     await supaFetch('cme_chamados?id=eq.' + id, { method:'PATCH', body: JSON.stringify({ status:'resolvido', encerrado_em:agora, encerrado_por:_cmeUsuario(), resolucao: nota || (escolha ? ('Concluído: ' + escolha) : 'Concluído conforme o Padrão de Gestão CME.') }) });
     showToast('Chamado #' + c.numero + ' encerrado', 'success');
@@ -21643,8 +21749,11 @@ function _cmeFaltaParaConcluir(etapa, passo, nota, ehDecisao){
   const nEvid = (etapa.evidencias || []).length;
   if(_cmeExigeEvid(passo) && !nEvid) return 'Anexe o print/foto: esta etapa exige evidência.';
   if(ehDecisao) return null;   // na decisão o registro é a própria escolha (a anotação é opcional)
+  const pend = _cmeAreasPendentes(etapa, passo);
+  if(pend.length) return 'Falta registrar o retorno de: ' + pend.map(_cmeQuemLabel).join(' e ') + ' (botão "Acionei" e depois "Área retornou").';
+  if(_cmeMigOk() && [].concat(passo.contato || []).filter(Boolean).length) return null;   // a prova está nos retornos de cada área
   if(passo.espera === 'CLIENTE' && passo.prazo){
-    const falta = new Date(etapa.iniciado_em).getTime() + passo.prazo * 60000 - Date.now();
+    const falta = new Date(etapa.iniciado_em).getTime() + passo.prazo * 60000 - _cmeNow();
     if(falta > 0 && nota.length < _CME_MIN_OBS_ANTES) return 'Faltam ' + _cmeDur(falta, true) + ' para o prazo de ' + passo.prazo + ' min. Para encerrar a espera antes, explique o motivo (pelo menos ' + _CME_MIN_OBS_ANTES + ' letras).';
   }
   if(nota.length < _CME_MIN_OBS && !nEvid) return 'Escreva a devolutiva (o que foi tratado, pelo menos ' + _CME_MIN_OBS + ' letras) ou anexe o print/foto.';
@@ -21763,7 +21872,7 @@ async function cmeEncerrar(id){
     const agora = new Date().toISOString();
     await supaFetch('cme_chamados?id=eq.' + id, { method:'PATCH', body: JSON.stringify({ status, encerrado_em:agora, encerrado_por:_cmeUsuario(), resolucao:txt }) });
     const etapa = c && _cmeEtapaAtiva(c);
-    if(etapa && !etapa.encerrado_em) await supaFetch('cme_etapas?id=eq.' + etapa.id, { method:'PATCH', body: JSON.stringify({ encerrado_em:agora }) }).catch(()=>{});
+    if(etapa && !etapa.encerrado_em) await supaFetch('cme_etapas?id=eq.' + etapa.id, { method:'PATCH', body: JSON.stringify({ encerrado_em:agora, ...(_cmeMigOk() ? { encerrado_por:_cmeUsuario() } : {}) }) }).catch(()=>{});
     showToast('Chamado encerrado', 'success');
     _CME.aberto = null;
     await cmeCarregar(); cmeRender();
@@ -21795,7 +21904,7 @@ async function cmeEncaminhar(id){
     if(obs.length < 10){ showToast('Escreva o que foi passado para o outro setor: pelo menos 10 letras', 'warning'); document.getElementById('cme-enc-obs')?.focus(); return; }
     const atual = _cmeEtapaAtiva(c);
     const agora = new Date().toISOString();
-    if(atual) await supaFetch('cme_etapas?id=eq.' + atual.id, { method:'PATCH', body: JSON.stringify({ encerrado_em:agora, encaminhado_para:novoSetor, observacao_saida:obs }) });
+    if(atual) await supaFetch('cme_etapas?id=eq.' + atual.id, { method:'PATCH', body: JSON.stringify({ encerrado_em:agora, encaminhado_para:novoSetor, observacao_saida:obs, ...(_cmeMigOk() ? { encerrado_por:_cmeUsuario() } : {}) }) });
     await supaFetch('cme_etapas', { method:'POST', body: JSON.stringify({
       chamado_id:id, numero_sequencia:(atual?.numero_sequencia || 0) + 1, setor:novoSetor,
       iniciado_em:agora, iniciado_por:_cmeUsuario(), prazo_min:_cmePrazoGrava(prazo),
@@ -21843,7 +21952,7 @@ const _CME_ACION_JUSTIF_MIN = 15;     // acima disso pede justificativa
 // "AAAA-MM-DDTHH:MM" no horário da Bahia (valor de <input type="datetime-local">)
 const _cmeLocalInput = ms => new Date(ms).toLocaleString('sv-SE', { timeZone:'America/Bahia' }).replace(' ', 'T').slice(0, 16);
 function _cmeCampoAcionouHtml(){
-  const agora = Date.now();
+  const agora = _cmeNow();
   return '<label class="cme-full">Motorista acionou a CME às * <span class="cme-mut">(pode voltar até 12 h; mude se o motorista ligou antes)</span>' +
     '<input class="cme-in cm-data" type="datetime-local" id="cme-n-acion" value="' + _cmeLocalInput(agora) + '" min="' + _cmeLocalInput(agora - _CME_ACION_MAX_MIN * 60000) + '" max="' + _cmeLocalInput(agora) + '" onchange="cmeAcionouMudou()" oninput="cmeAcionouMudou()"></label>' +
     '<label class="cme-full" id="cme-n-acion-obs-box" style="display:none">Por que o chamado só foi aberto agora? * <span class="cme-mut">(o motorista acionou há mais de ' + _CME_ACION_JUSTIF_MIN + ' min)</span>' +
@@ -21856,7 +21965,7 @@ function _cmeLerAcionou(){
   if(!el.value) return { erro:'Informe a hora em que o motorista acionou a CME' };
   const t = new Date(el.value + ':00-03:00').getTime();
   if(isNaN(t)) return { erro:'Hora em que o motorista acionou a CME inválida' };
-  const atras = (Date.now() - t) / 60000;
+  const atras = (_cmeNow() - t) / 60000;
   if(atras < -1) return { erro:'A hora em que o motorista acionou não pode ser no futuro' };
   if(atras > _CME_ACION_MAX_MIN) return { erro:'O motorista acionou há mais de 12 h: confira a hora' };
   return { iso:new Date(t).toISOString(), minutosAtras:Math.max(0, atras) };

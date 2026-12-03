@@ -112,5 +112,63 @@ UPDATE public.cme_setores SET local = 'APOIO'
 -- Motorista, Cliente (ROTA) e CME (CME) não são linhas desta tabela: a tela usa esse padrão direto.
 -- Para desfazer só este bloco: ALTER TABLE public.cme_setores DROP COLUMN local; ALTER TABLE public.cme_etapas DROP COLUMN tipo_espera;
 
+-- ═══════════════════════════════════════════════════════════════════════════
+-- 1.5 Travas do acionamento por área: "Acionei" (hora do servidor) e "Área retornou" (hora real, com justificativa)
+-- ═══════════════════════════════════════════════════════════════════════════
+-- Tabela NOVA (uma linha por área acionada em cada etapa; etapas com 2 áreas, como Armazém + CFTV, têm 2 linhas).
+--   acionado_em           : hora do servidor no clique em "Acionei" (a tela não consegue mandar outra)
+--   retorno_em            : hora REAL em que a área respondeu (a CME informa; nunca antes do acionamento nem no futuro: o banco corrige)
+--   retorno_registrado_em : hora do servidor no clique em "Área retornou" (atraso de registro = retorno_registrado_em - retorno_em)
+--   retorno_justificativa : obrigatória na tela quando o retorno foi registrado mais de 15 min depois de acontecer
+--   resolveu_primeiro_retorno : Sim/Não, obrigatório para registrar o retorno
+-- Depois de registrado, o retorno NÃO pode mais ser alterado pela tela (o gatilho devolve os valores antigos).
+CREATE TABLE IF NOT EXISTS public.cme_acionamentos (
+  id                        uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  chamado_id                uuid NOT NULL REFERENCES public.cme_chamados(id),
+  etapa_id                  uuid NOT NULL REFERENCES public.cme_etapas(id),
+  setor                     text NOT NULL,
+  acionado_em               timestamptz NOT NULL DEFAULT now(),
+  acionado_por              text,
+  retorno_em                timestamptz,
+  retorno_registrado_em     timestamptz,
+  retorno_registrado_por    text,
+  retorno_justificativa     text,
+  resolveu_primeiro_retorno boolean,
+  retorno_obs               text,
+  CONSTRAINT cme_acion_retorno_completo CHECK (retorno_em IS NULL OR resolveu_primeiro_retorno IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS cme_acionamentos_chamado_idx ON public.cme_acionamentos (chamado_id);
+CREATE INDEX IF NOT EXISTS cme_acionamentos_etapa_idx   ON public.cme_acionamentos (etapa_id);
+GRANT ALL ON public.cme_acionamentos TO anon, authenticated, service_role;   -- RLS segue desligado, como nas outras tabelas do CME
+
+CREATE OR REPLACE FUNCTION public.cme_hora_servidor_acionamento() RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    NEW.acionado_em := now();
+    NEW.retorno_em := NULL; NEW.retorno_registrado_em := NULL;   -- nasce sempre sem retorno
+  ELSE
+    NEW.acionado_em := OLD.acionado_em;
+    IF OLD.retorno_registrado_em IS NOT NULL THEN               -- retorno já registrado: não muda mais
+      NEW.retorno_em := OLD.retorno_em; NEW.retorno_registrado_em := OLD.retorno_registrado_em;
+      NEW.retorno_justificativa := OLD.retorno_justificativa; NEW.resolveu_primeiro_retorno := OLD.resolveu_primeiro_retorno;
+      NEW.retorno_obs := OLD.retorno_obs;
+    ELSIF NEW.retorno_registrado_em IS NOT NULL THEN
+      NEW.retorno_registrado_em := now();
+      IF NEW.retorno_em IS NULL THEN NEW.retorno_em := NEW.retorno_registrado_em; END IF;
+      IF NEW.retorno_em < NEW.acionado_em THEN NEW.retorno_em := NEW.acionado_em; END IF;
+      IF NEW.retorno_em > NEW.retorno_registrado_em THEN NEW.retorno_em := NEW.retorno_registrado_em; END IF;
+    END IF;
+  END IF;
+  RETURN NEW;
+END $;
+DROP TRIGGER IF EXISTS cme_hora_servidor ON public.cme_acionamentos;
+CREATE TRIGGER cme_hora_servidor BEFORE INSERT OR UPDATE ON public.cme_acionamentos
+  FOR EACH ROW EXECUTE FUNCTION public.cme_hora_servidor_acionamento();
+
+-- Quem encerrou cada etapa (coluna nova e opcional)
+ALTER TABLE public.cme_etapas ADD COLUMN IF NOT EXISTS encerrado_por text;
+-- Para desfazer só este bloco: DROP TABLE public.cme_acionamentos; DROP FUNCTION public.cme_hora_servidor_acionamento();
+--   ALTER TABLE public.cme_etapas DROP COLUMN encerrado_por;
+
 -- Faz a API REST enxergar tudo na hora (o Supabase costuma recarregar sozinho; isto só garante).
 NOTIFY pgrst, 'reload schema';

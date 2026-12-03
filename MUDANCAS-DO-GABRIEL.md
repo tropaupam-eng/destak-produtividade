@@ -21,6 +21,19 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-03, Gabriel: CME: trava de acionamento por área ("Acionei" e "Área retornou"), aviso de relógio errado e quem encerrou a etapa — v4.89.409
+Onde: `index.html`, bloco CME: `_cmeAcionamentosHtml`, `cmeAcionei`, `cmeAreaRetornou`, `_cmeAreasPendentes`, `_cmeAcionResumoHtml`, `_cmeFaltaParaConcluir` (agora também checa as áreas), `cmeCarregar` (lê `cme_acionamentos`), `_cmeCalibrarRelogio`, `_cmeNow`, `_cmeAvisoRelogio` e todos os `Date.now()` do bloco CME (viraram `_cmeNow()`, o relógio corrigido pelo servidor); CSS `.cme-acionar-box` (rótulos legíveis) e `.cme-btn[disabled]`. Migração: bloco 1.5 do `supabase/migrations/20261202_cme_confiabilidade.sql` (tabela NOVA `cme_acionamentos`, gatilho `cme_hora_servidor_acionamento`, coluna nova `cme_etapas.encerrado_por`).
+O que trava (só depois que o SQL for rodado; antes disso a tela fica como era):
+- Passos que mandam acionar uma área (têm "Acionar X"): o botão "Concluir esta etapa" fica desabilitado até a CME clicar em "📞 Acionei X" (hora do servidor) e depois em "✓ Área retornou" para CADA área (M03 passo 9 e M17 passo 2 têm duas).
+- "Área retornou" exige: horário real do retorno (já vem com a hora de agora; não pode ser antes do acionamento nem no futuro), "Resolveu no primeiro retorno?" Sim/Não, e a resposta da área (5 letras) ou print/foto anexado; se o retorno ficou mais de 15 min para trás, exige justificativa.
+- O banco corrige o horário do retorno (nunca antes do acionamento nem depois do registro) e, depois de registrado, o retorno não muda mais pela tela.
+- Aviso no topo do CME se o relógio do computador difere mais de 2 min do servidor; a tela passa a usar o relógio corrigido no cronômetro, no "Motorista acionou às" e no horário do retorno.
+- Cada etapa encerrada grava quem a encerrou (`encerrado_por`).
+Por quê: pedido do Gabriel (2026-12-03): estava dando para passar pelas etapas só clicando. Isso é o item 2.2 do plano (acionado/retorno por área), feito com tabela própria em vez de colunas em `cme_etapas` para suportar 2 áreas na mesma etapa.
+Como desfazer: reverter este commit; no banco, o SQL inverso está no fim do bloco 1.5 (apaga a tabela nova; não mexe em chamados nem etapas).
+Pendente/risco: mais cliques por etapa de acionamento (3 a 5 campos); validar com a CME de verdade. `tipo_espera` e views de análise (Fase 3) ainda não leem `cme_acionamentos`. Banco: nenhuma linha alterada; só estrutura nova quando o SQL for rodado (tabela vazia).
+
+
 ## 2026-12-03, Gabriel: CME: travas contra "ir só clicando" (observação obrigatória, evidência, confirmações) — v4.89.408
 Onde: `index.html`, bloco CME: `_cmeFaltaParaConcluir`, `_cmeExigeEvid`, `cmeFluxoConcluir`, `cmeFluxoDecisao`, `cmeSalvarNovo`, `cmeEncerrar`, `cmeEncaminhar` e os textos do formulário do passo ativo. Por quê: dava para concluir cada etapa do Padrão sem escrever nada, então o registro não provava que o passo aconteceu.
 O que trava agora (nada disso precisa de SQL):
