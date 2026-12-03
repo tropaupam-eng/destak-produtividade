@@ -21,6 +21,13 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-03, Gabriel: CME: "Área retornou" sem o campo "O que a área respondeu" — v4.89.413
+Onde: `index.html`, `_cmeAcionamentosHtml` (campo tirado da tela) e `cmeAreaRetornou` (não valida nem manda mais o texto). Por quê: pedido do Gabriel (2026-12-03): é só um checklist, não precisa de tanto campo. Primeiro item de uma série que ele vai apontando.
+Continua no "Área retornou": horário real do retorno (já preenchido), "Resolveu no primeiro retorno?" (Sim/Não, obrigatório) e a justificativa só se o retorno foi mais de 15 min atrás.
+Como desfazer: reverter este commit.
+Pendente/risco: a coluna `retorno_obs` da tabela `cme_acionamentos` fica sem uso (vazia; não atrapalha). O resumo ainda mostra o texto se existir.
+
+
 ## 2026-12-03, Gabriel: CME: some a confirmação das decisões e a do pedido não encontrado; fica só a de chamado repetido — v4.89.412
 Onde: `index.html`, `cmeFluxoDecisao` (clicar na opção Sim/Não etc. grava direto, sem janela) e `cmeSalvarNovo` (pedido que não existe na base abre o chamado sem perguntar). A janela de confirmação em destaque (`_cmeConfirmar`) continua só para "Já existe chamado aberto para este pedido". Por quê: pedido do Gabriel (2026-12-03): as confirmações das decisões e do pedido não encontrado atrapalhavam.
 Como desfazer: reverter este commit (volta a perguntar nos dois casos).
