@@ -21,6 +21,14 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-04, Gabriel: CME: filtro por dia e por situação na lista de chamados — v4.89.420
+Onde: `index.html`, aba CME (Distribuição): estado `_CME.diaF`/`_CME.sitF`, funções `_cmeDiaOk`, `_cmeSitOk`, `_cmeDiasAtras`, `_cmeFiltrados(ignorar)` e `cmeRender` (duas faixas novas abaixo da busca) mais um pouco de CSS. Por quê: pedido do Gabriel (2026-12-04): as operadoras da CME precisam ver os chamados em aberto em cada dia para entender cada situação.
+"Aberto em": Todos os dias, Hoje, Ontem, 2 dias atrás, "Antes de" essa data, ou um dia escolhido no calendário. O dia é o da abertura do chamado (horário da Bahia). "Situação": Todas, Sem nenhuma tentativa, Retorno atrasado, Parados +24h. Cada botão mostra quantos chamados traria, já combinado com Abertos/Encerrados, setor e busca.
+Só leitura/tela: nada é gravado e não precisa de SQL.
+Como desfazer: reverter este commit.
+Pendente/risco: o dia vale pela abertura do chamado; um chamado aberto na segunda e ainda aberto na quinta aparece em "Antes de ..." (ou na segunda, escolhendo o dia). Se a operadora precisar do dia da última atividade, é outro filtro.
+
+
 ## 2026-12-04, Gabriel: Despesas do Armazém: "Alimentação" e "Almoço/Lanche" viram uma categoria só — v4.89.419
 Onde: `index.html`, funções novas `_despNomeUnico` e `_despTiposUnicos` (antes de `renderReceitasArmazem`) e seus usos: lista de tipos do formulário "Lançar Despesa", filtro de tipo, tabela, exportação e `_caCatNome` (composição do Custo Armazém). Por quê: pedido do Gabriel (2026-12-04). Nome único: Alimentação.
 A lista de categorias passa a mostrar só "Alimentação" (a "Almoço/Lanche" fica escondida). Os 28 lançamentos antigos de Almoço/Lanche (ago a nov) e os 7 de Alimentação (jan a jul) aparecem juntos como Alimentação, no filtro, na tabela, na exportação e no Custo Armazém.
