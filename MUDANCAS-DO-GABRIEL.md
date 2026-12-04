@@ -21,6 +21,15 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-04, Gabriel: Absenteísmo Expedição: fevereiro e maio passam a usar o resultado da planilha — v4.89.418
+Onde: `index.html`, nova constante `_ABS_EXP_PLANILHA` e começo de `_calcularAbsenteismoArmazem`. Por quê: pedido do Gabriel (2026-12-04). Em fev e mai o Cronos mostrava 0,00% porque quem faltou não estava cadastrado como Expedição em `conferentes` (ou nem estava lá) e, em maio, os registros do banco diferem da planilha. Fonte: planilha "Absenteísmo - CD 2026" (responsável Marivaldo Armindo).
+Fevereiro: 10 faltas + 2 atestados em 678 dias = 1,77%. Maio: 3 faltas + 7 atestados em 1.070 dias = 0,93%. Acumulado do ano na Expedição passa de 1,57% para 1,68%.
+Vale só na visão Expedição (sem filtro de tipo/nome) e na unidade CD (ou sem unidade). Armazém geral, Recebimento e as demais áreas não mudam. Nada foi gravado no banco.
+Nesses 2 meses a lista por pessoa mostra "OCORRÊNCIA DA PLANILHA nn" (sem nome); o gráfico de dia da semana usa as datas da planilha.
+Como desfazer: apagar `_ABS_EXP_PLANILHA` e o bloco `_planilhaExp` no começo de `_calcularAbsenteismoArmazem`, ou reverter este commit.
+Pendente/risco: é um valor fixo no código, não acompanha lançamentos novos desses 2 meses. A causa de fundo (pessoas fora de Conferentes ou sem área) continua; vale cadastrar a área para os meses seguintes.
+
+
 ## 2026-12-03, Gabriel: CME: fluxos terminam no último passo interno (sem checar chegada/entrega do motorista) — v4.89.417
 Onde: `index.html`, `_CME_FLUXOS`. Por quê: pedido do Gabriel (2026-12-03): a CME não tem como confirmar a chegada do motorista; o fim da devolução é o Supervisor de Seguros emitir o manifesto.
 DEV: termina no passo 5 (manifesto). Saíram 6 (informar Aux. Devolução), 7 (motorista retorna ao CD), 8 (lançar no sistema).
