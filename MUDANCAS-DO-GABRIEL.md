@@ -21,6 +21,14 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-04, Gabriel: Despesas do Armazém: "Alimentação" e "Almoço/Lanche" viram uma categoria só — v4.89.419
+Onde: `index.html`, funções novas `_despNomeUnico` e `_despTiposUnicos` (antes de `renderReceitasArmazem`) e seus usos: lista de tipos do formulário "Lançar Despesa", filtro de tipo, tabela, exportação e `_caCatNome` (composição do Custo Armazém). Por quê: pedido do Gabriel (2026-12-04). Nome único: Alimentação.
+A lista de categorias passa a mostrar só "Alimentação" (a "Almoço/Lanche" fica escondida). Os 28 lançamentos antigos de Almoço/Lanche (ago a nov) e os 7 de Alimentação (jan a jul) aparecem juntos como Alimentação, no filtro, na tabela, na exportação e no Custo Armazém.
+Nada foi alterado no banco: os lançamentos antigos continuam gravados como "Almoço/Lanche"; a categoria "Almoço/Lanche" continua cadastrada em `tipos_despesa`, só não aparece.
+Como desfazer: reverter este commit.
+Pendente/risco: quem consultar `despesas_armazem` direto no Supabase ainda vê os dois nomes. Se quiser unificar também no banco, é um UPDATE e a desativação do tipo (precisa de SQL).
+
+
 ## 2026-12-04, Gabriel: Absenteísmo Expedição: fevereiro e maio passam a usar o resultado da planilha — v4.89.418
 Onde: `index.html`, nova constante `_ABS_EXP_PLANILHA` e começo de `_calcularAbsenteismoArmazem`. Por quê: pedido do Gabriel (2026-12-04). Em fev e mai o Cronos mostrava 0,00% porque quem faltou não estava cadastrado como Expedição em `conferentes` (ou nem estava lá) e, em maio, os registros do banco diferem da planilha. Fonte: planilha "Absenteísmo - CD 2026" (responsável Marivaldo Armindo).
 Fevereiro: 10 faltas + 2 atestados em 678 dias = 1,77%. Maio: 3 faltas + 7 atestados em 1.070 dias = 0,93%. Acumulado do ano na Expedição passa de 1,57% para 1,68%.
