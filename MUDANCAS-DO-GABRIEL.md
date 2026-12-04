@@ -21,6 +21,14 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-04, Gabriel: CME: histórico dos chamados encerrados, por dia de encerramento — v4.89.421
+Onde: `index.html`, aba CME: `cmeCarregar` (período dos encerrados agora é escolhido), novo `cmeHist`, `_cmeDiaRef`, `cmeFiltro` e `cmeRender`. Por quê: pedido do Gabriel (2026-12-04): ver também o histórico dos chamados já fechados.
+Em "Encerrados" (e "Todos") aparece o seletor "Encerrados: últimos 30 dias / 90 dias / 6 meses / todo o histórico" (antes era fixo em 30 dias, 500 chamados). Em "Encerrados" a faixa de dias passa a se chamar "Encerrado em:" e filtra pelo dia do encerramento (nas outras abas continua sendo o dia da abertura). A faixa "Situação" some nessa aba, porque vale só para chamados abertos.
+Só leitura/tela: nada é gravado e não precisa de SQL.
+Como desfazer: reverter este commit.
+Pendente/risco: "todo o histórico" carrega até 3.000 encerrados de uma vez e consulta etapas e acionamentos de cada um; hoje são 5 encerrados, mas com milhares pode ficar lento. Se isso acontecer, o próximo passo é carregar só o dia escolhido.
+
+
 ## 2026-12-04, Gabriel: CME: filtro por dia e por situação na lista de chamados — v4.89.420
 Onde: `index.html`, aba CME (Distribuição): estado `_CME.diaF`/`_CME.sitF`, funções `_cmeDiaOk`, `_cmeSitOk`, `_cmeDiasAtras`, `_cmeFiltrados(ignorar)` e `cmeRender` (duas faixas novas abaixo da busca) mais um pouco de CSS. Por quê: pedido do Gabriel (2026-12-04): as operadoras da CME precisam ver os chamados em aberto em cada dia para entender cada situação.
 "Aberto em": Todos os dias, Hoje, Ontem, 2 dias atrás, "Antes de" essa data, ou um dia escolhido no calendário. O dia é o da abertura do chamado (horário da Bahia). "Situação": Todas, Sem nenhuma tentativa, Retorno atrasado, Parados +24h. Cada botão mostra quantos chamados traria, já combinado com Abertos/Encerrados, setor e busca.

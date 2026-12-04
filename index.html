@@ -10589,7 +10589,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.420';
+const APP_VERSION = '4.89.421';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -20958,7 +20958,7 @@ async function salvarOcorrenciaLanc(){
 //  • Só fecha quando alguém encerra (Resolvido / Sem solução) com a resolução escrita; dá para reabrir.
 //  • Encerrar o chamado NÃO mexe na ocorrência (ela segue alimentando OTIF/relatórios do jeito que já era).
 // ══════════════════════════════════════════════════════════════════════════
-const _CME = { chamados:[], tent:{}, etapas:{}, setores:[], statusF:'abertos', setorF:'', diaF:'', sitF:'', busca:'', aberto:null, ocupado:false, carregando:false, novo:null, erro:null };
+const _CME = { chamados:[], tent:{}, etapas:{}, setores:[], statusF:'abertos', setorF:'', diaF:'', sitF:'', histDias:30, busca:'', aberto:null, ocupado:false, carregando:false, novo:null, erro:null };
 
 // ── Log de uso e falhas da aba CME (v4.89.404, 2026-12-03) ─────────────────────────────────────────
 // Pedido do usuário: registrar tudo que travar/falhar na aba CME para analisar no fim do dia.
@@ -21361,10 +21361,11 @@ async function cmeCarregar(){
   _CME.carregando = true; _CME.carregandoDesde = Date.now();
   const _t0 = performance.now();
   try{
-    const desde = encodeURIComponent(new Date(_cmeNow() - 30*86400000).toISOString());
+    const desde = encodeURIComponent(new Date(_cmeNow() - (_CME.histDias || 30)*86400000).toISOString());
+    const filtroDesde = _CME.histDias === 0 ? '' : '&encerrado_em=gte.' + desde;   // 0 = todo o histórico
     const [abertos, fechados, setores] = await Promise.all([
       supaFetch('cme_chamados?status=in.(aberto,em_tratativa)&origem=eq.manual&order=aberto_em.asc&limit=1000') || [],
-      supaFetch('cme_chamados?status=in.(resolvido,sem_solucao)&origem=eq.manual&encerrado_em=gte.' + desde + '&order=encerrado_em.desc&limit=500') || [],
+      supaFetch('cme_chamados?status=in.(resolvido,sem_solucao)&origem=eq.manual' + filtroDesde + '&order=encerrado_em.desc&limit=' + (_CME.histDias === 30 ? 500 : 3000)) || [],
       supaFetch('cme_setores?order=rotulo.asc') || [],
     ]);
     _CME.chamados = [...(abertos||[]), ...(fechados||[])];
@@ -21438,10 +21439,11 @@ async function _cmeCriarDeOcorrencia(oc){
 // ── lista ──
 // Filtro por DIA (dia em que o chamado foi aberto, horário da Bahia) e por SITUAÇÃO, para a operadora ver o que está aberto em cada dia.
 // diaF: '' (todos) | 'hoje' | 'ontem' | '2' (2 dias atrás) | '3+' (3 dias atrás ou mais) | 'D:AAAA-MM-DD' (um dia escolhido)
-const _cmeDiasAtras = c => Math.round((new Date(_cmeDiaBA(_cmeNow()) + 'T12:00:00Z') - new Date(_cmeDiaBA(c.aberto_em) + 'T12:00:00Z')) / 86400000);
+const _cmeDiaRef = c => (_CME.statusF === 'encerrados' && c.encerrado_em) ? c.encerrado_em : c.aberto_em;
+const _cmeDiasAtras = c => Math.round((new Date(_cmeDiaBA(_cmeNow()) + 'T12:00:00Z') - new Date(_cmeDiaBA(_cmeDiaRef(c)) + 'T12:00:00Z')) / 86400000);
 function _cmeDiaOk(c, f){
   if(!f) return true;
-  if(f.startsWith('D:')) return _cmeDiaBA(c.aberto_em) === f.slice(2);
+  if(f.startsWith('D:')) return _cmeDiaBA(_cmeDiaRef(c)) === f.slice(2);
   const d = _cmeDiasAtras(c);
   if(f === 'hoje') return d <= 0;
   if(f === 'ontem') return d === 1;
@@ -21461,7 +21463,7 @@ function _cmeFiltrados(ignorar){
   const q = (_CME.busca || '').trim().toLowerCase();
   return _CME.chamados.filter(c => {
     if(ignorar !== 'dia' && !_cmeDiaOk(c, _CME.diaF)) return false;
-    if(ignorar !== 'sit' && !_cmeSitOk(c, _CME.sitF)) return false;
+    if(ignorar !== 'sit' && _CME.statusF !== 'encerrados' && !_cmeSitOk(c, _CME.sitF)) return false;
     if(_CME.statusF === 'abertos' && !_cmeEhAberto(c)) return false;
     if(_CME.statusF === 'encerrados' && _cmeEhAberto(c)) return false;
     if(_CME.setorF && c.setor !== _CME.setorF) return false;
@@ -21472,7 +21474,9 @@ function _cmeFiltrados(ignorar){
     return true;
   });
 }
-function cmeFiltro(k, v){ _CME[k] = v; _CME.aberto = null; cmeRender(); }
+function cmeFiltro(k, v){ _CME[k] = v; if(k === 'statusF' && v === 'encerrados') _CME.sitF = ''; _CME.aberto = null; cmeRender(); }
+// Período do histórico dos encerrados (30 dias, 90 dias, 6 meses ou todo o histórico)
+async function cmeHist(v){ _CME.histDias = Number(v); await cmeCarregar(); cmeRender(); }
 function cmeToggle(id){ _CME.aberto = (_CME.aberto === id) ? null : id; cmeRender(); if(_CME.aberto){ document.getElementById('cme-card-' + id)?.scrollIntoView({ block:'nearest', behavior:'smooth' }); } }
 
 function cmeRender(){
@@ -21511,13 +21515,15 @@ function cmeRender(){
     '<div class="cme-kpi"><span>Encerrados hoje</span><b style="color:#059669">' + kpi.hoje + '</b></div>' +
   '</div>' +
   '<div class="cme-bar">' +
-    '<div class="cme-segs">' + seg('abertos','Abertos') + seg('encerrados','Encerrados (30 dias)') + seg('todos','Todos') + '</div>' +
+    '<div class="cme-segs">' + seg('abertos','Abertos') + seg('encerrados','Encerrados') + seg('todos','Todos') + '</div>' +
     '<select class="cme-in" onchange="cmeFiltro(\'setorF\', this.value)">' + setoresOpts + '</select>' +
+    (_CME.statusF === 'abertos' ? '' : '<select class="cme-in" title="Quanto do histórico de encerrados carregar" onchange="cmeHist(this.value)">' +
+      [[30, 'Encerrados: últimos 30 dias'], [90, 'Encerrados: últimos 90 dias'], [180, 'Encerrados: últimos 6 meses'], [0, 'Encerrados: todo o histórico']].map(([v, t]) => '<option value="' + v + '"' + (_CME.histDias === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>') +
     '<input class="cme-in" id="cme-busca" type="search" placeholder="Buscar pedido, cliente, carga, motorista..." value="' + escapeHtml(_CME.busca) + '" oninput="_CME.busca=this.value; _cmeBuscaDebounce()">' +
   '</div>' +
-  '<div class="cme-bar cme-bar-dia"><span class="cme-mut">Aberto em:</span><div class="cme-segs">' + diasChips + '</div>' +
+  '<div class="cme-bar cme-bar-dia"><span class="cme-mut">' + (_CME.statusF === 'encerrados' ? 'Encerrado em:' : 'Aberto em:') + '</span><div class="cme-segs">' + diasChips + '</div>' +
     '<label class="cme-mut">ou um dia <input class="cme-in cm-data" type="date" value="' + diaEsc + '" max="' + hojeBA + '" onchange="cmeFiltro(\'diaF\', this.value ? \'D:\' + this.value : \'\')"></label></div>' +
-  '<div class="cme-bar cme-bar-dia"><span class="cme-mut">Situação:</span><div class="cme-segs">' + sitChips + '</div></div>';
+  (_CME.statusF === 'encerrados' ? '' : '<div class="cme-bar cme-bar-dia"><span class="cme-mut">Situação:</span><div class="cme-segs">' + sitChips + '</div></div>');
   if(!lista.length){
     h += '<div class="cme-vazio">' + (_CME.chamados.length ? 'Nenhum chamado com esses filtros.' : 'Nenhum chamado ainda. Quando uma ocorrência for registrada com um motivo, o chamado aparece aqui sozinho.') + '</div>';
   } else {
