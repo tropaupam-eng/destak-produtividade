@@ -21,6 +21,14 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-04, Gabriel: CME: faixa de dias simplificada (Hoje, Ontem e período De/Até) — v4.89.422
+Onde: `index.html`, aba CME: `_cmeDiaOk`, novos `cmeDia` e `cmeDiaPeriodo`, e a faixa em `cmeRender`. Por quê: pedido do Gabriel (2026-12-04): deixar só Hoje, Ontem e campos de data inicial e final.
+Saíram "Todos os dias", o botão do dia de 2 dias atrás e "Antes de ...". Ficaram Hoje e Ontem (com a quantidade de cada um) e os campos "De" e "Até". Clicar de novo em Hoje/Ontem desmarca; escolher um período desmarca Hoje/Ontem; "✕ Limpar" aparece quando há filtro. Pode preencher só "De" (daquele dia em diante) ou só "Até" (até aquele dia); se De for maior que Até, os dois trocam de lugar. Em Encerrados a faixa continua valendo pelo dia do encerramento.
+Só tela: nada é gravado e não precisa de SQL.
+Como desfazer: reverter este commit.
+Pendente/risco: nenhum novo.
+
+
 ## 2026-12-04, Gabriel: CME: histórico dos chamados encerrados, por dia de encerramento — v4.89.421
 Onde: `index.html`, aba CME: `cmeCarregar` (período dos encerrados agora é escolhido), novo `cmeHist`, `_cmeDiaRef`, `cmeFiltro` e `cmeRender`. Por quê: pedido do Gabriel (2026-12-04): ver também o histórico dos chamados já fechados.
 Em "Encerrados" (e "Todos") aparece o seletor "Encerrados: últimos 30 dias / 90 dias / 6 meses / todo o histórico" (antes era fixo em 30 dias, 500 chamados). Em "Encerrados" a faixa de dias passa a se chamar "Encerrado em:" e filtra pelo dia do encerramento (nas outras abas continua sendo o dia da abertura). A faixa "Situação" some nessa aba, porque vale só para chamados abertos.
