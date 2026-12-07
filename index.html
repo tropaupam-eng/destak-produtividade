@@ -5731,7 +5731,7 @@ body.light-theme{
       <select id="hist-filtro-mes" onchange="carregarHistoricoRotas(); carregarResumoAlteradosRo()" style="background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-med);border-radius:8px;padding:8px 12px;font-size:.83rem;outline:none">
         <option value="">Todos os meses</option>
       </select>
-      <select id="hist-filtro-rota" onchange="carregarHistoricoRotas()" style="background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-med);border-radius:8px;padding:8px 12px;font-size:.83rem;outline:none">
+      <select id="hist-filtro-rota" onchange="carregarHistoricoRotas(); carregarResumoAlteradosRo()" style="background:var(--bg-input);color:var(--text-primary);border:1px solid var(--border-med);border-radius:8px;padding:8px 12px;font-size:.83rem;outline:none">
         <option value="">Todas as rotas</option>
       </select>
       <input id="hist-filtro-busca" type="text" placeholder="🔍 Buscar por pedido ou carga..." onkeydown="if(event.key==='Enter') carregarHistoricoRotas()"
@@ -10596,7 +10596,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.427';
+const APP_VERSION = '4.89.428';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -44967,29 +44967,38 @@ function _htmlLinhaCorte(x, reg){
 async function _altRoPaginado(url, max){
   const out = [];
   for(let off = 0; off < max; off += 1000){
-    const r = await supaFetch(url + '&limit=1000&offset=' + off, {_quiet:true}).catch(()=>null);
-    if(!r || !r.length) break;
+    const r = await supaFetch(url + '&limit=1000&offset=' + off, {_quiet:true});   // erro de rede/banco sobe para a tela (não mostra número parcial como se fosse total)
+    if(!r || !r.length) return out;
     out.push(...r);
-    if(r.length < 1000) break;
+    if(r.length < 1000) return out;
   }
-  return out;
+  throw new Error('Mais de ' + max + ' registros: resultado cortado, não dá para calcular com segurança');
 }
-async function _altRoCalc(mes, undSel){
+const _altRoCache = new Map();
+function _altRoCalc(mes, undSel, rotaSel){
+  const k = mes + '|' + (undSel || '') + '|' + (rotaSel || ''), c = _altRoCache.get(k);
+  if(c && Date.now() - c.t < 60000) return c.p;
+  const p = _altRoCalcReal(mes, undSel, rotaSel);
+  _altRoCache.set(k, { t: Date.now(), p });
+  p.catch(() => _altRoCache.delete(k));
+  return p;
+}
+async function _altRoCalcReal(mes, undSel, rotaSel){
     const ini = mes + '-01T03:00:00Z', fim = _proximoMes(mes) + '-01T03:00:00Z';   // mês no horário da Bahia (UTC-3)
     const [infos, alts] = await Promise.all([
-      _altRoPaginado('pedidos_info_erp?select=pedido,cliente,entrou_ro_em&entrou_ro_em=gte.' + ini + '&entrou_ro_em=lt.' + fim + '&order=pedido.asc', 30000),
-      _altRoPaginado('pedidos_alteracoes_erp?select=pedido,tipo,descricao,mercadoria,quantidade_antes,quantidade_depois,detectado_em&detectado_em=gte.' + ini + '&order=detectado_em.asc', 60000)
+      _altRoPaginado('pedidos_info_erp?select=pedido,cliente,entrou_ro_em&entrou_ro_em=gte.' + ini + '&entrou_ro_em=lt.' + fim + '&order=pedido.asc,id.asc', 30000),
+      _altRoPaginado('pedidos_alteracoes_erp?select=pedido,tipo,descricao,mercadoria,quantidade_antes,quantidade_depois,detectado_em&detectado_em=gte.' + ini + '&order=detectado_em.asc,id.asc', 60000)
     ]);
     let universo = infos;
-    if(undSel){   // unidade escolhida no topo: confere a unidade de cada pedido na base operacional
-      const und = {};
+    if(undSel || rotaSel){   // unidade (topo dos Indicadores) e/ou rota (Histórico de Rotas): confere na base operacional
+      const und = {}, rota = {};   // pedido -> conjunto de valores (a base pode ter mais de uma linha por pedido)
       const lista = infos.map(i => String(i.pedido));
       const lotes = []; for(let i = 0; i < lista.length; i += 80) lotes.push(lista.slice(i, i + 80));
       for(let i = 0; i < lotes.length; i += 6){
-        const partes = await Promise.all(lotes.slice(i, i + 6).map(c => supaFetch('base_data?pedido=in.(' + c.join(',') + ')&select=pedido,und&limit=5000', {_quiet:true}).catch(()=>[])));
-        partes.flat().forEach(b => { if(b && b.pedido != null) und[String(b.pedido)] = b.und; });
+        const partes = await Promise.all(lotes.slice(i, i + 6).map(c => supaFetch('base_data?pedido=in.(' + c.join(',') + ')&select=pedido,und,rota&limit=5000', {_quiet:true}).catch(()=>[])));
+        partes.flat().forEach(b => { if(b && b.pedido != null){ const k = String(b.pedido); (und[k] = und[k] || new Set()).add(b.und); (rota[k] = rota[k] || new Set()).add(b.rota); } });
       }
-      universo = infos.filter(i => und[String(i.pedido)] === undSel);
+      universo = infos.filter(i => (!undSel || und[String(i.pedido)]?.has(undSel)) && (!rotaSel || rota[String(i.pedido)]?.has(rotaSel)));
     }
     const infoPor = new Map(universo.map(i => [String(i.pedido), i]));
     const porPed = new Map();
@@ -45016,13 +45025,14 @@ async function carregarResumoAlteradosRo(){
   if(!box) return;
   const agora = new Date(Date.now() - 3*3600000).toISOString().slice(0,7);
   const esc = document.getElementById('hist-filtro-mes')?.value || '';
+  const rota = document.getElementById('hist-filtro-rota')?.value || '';
   const mes = /^\d{4}-\d{2}$/.test(esc) ? esc : agora;
-  const rot = mes.slice(5, 7) + '/' + mes.slice(0, 4) + (esc ? '' : ' (mês atual — escolha um mês no filtro do topo)');
+  const rot = mes.slice(5, 7) + '/' + mes.slice(0, 4) + (esc ? '' : ' (mês atual — escolha um mês no filtro do topo)') + (rota ? ' · rota ' + escapeHtml(rota) : '');
   const cab = '<div style="margin-bottom:10px"><b style="font-size:.8rem;letter-spacing:1px;color:var(--text-muted)">PEDIDOS ALTERADOS DEPOIS DO ROMANEIO (RO) · ' + rot + '</b></div>';
   box.innerHTML = cab + '<p style="color:var(--text-muted);font-size:.84rem">Calculando...</p>';
   try{
-    const { universo, porPed } = await _altRoCalc(mes, '');
-    if(document.getElementById('hist-filtro-mes')?.value !== esc) return;   // o filtro mudou durante o cálculo
+    const { universo, porPed } = await _altRoCalc(mes, '', rota);
+    if(document.getElementById('hist-filtro-mes')?.value !== esc || (document.getElementById('hist-filtro-rota')?.value || '') !== rota) return;   // o filtro mudou durante o cálculo
     box.innerHTML = cab + _altRoResumoHtml(porPed, universo.length) + '<div style="font-size:.76rem;color:var(--text-muted);margin-bottom:14px">Conta só pedidos que entraram em RO no mês e tiveram item alterado depois de entrar em RO. Detalhe e lista no painel Indicadores › Pedidos & Rotas › Alterados após o Romaneio.</div>';
   }catch(e){ box.innerHTML = cab + '<p style="color:#dc2626;font-size:.84rem">Erro ao calcular: ' + escapeHtml(e.message) + '</p>'; }
 }

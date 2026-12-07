@@ -21,6 +21,14 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## v4.89.428 — Resumo de alterados após o RO: filtro de rota e correções
+- Aba Cortes/Trocas ERP: o resumo (pedidos alterados, entraram em RO e %) agora respeita também o filtro de rota do topo do Histórico de Rotas.
+- Correção: a leitura dos dados podia repetir ou pular pedidos (muitos registros com o mesmo horário). Agora a ordem é estável.
+- Correção: se a leitura falhar, aparece o erro em vez de um número menor que o real.
+- Filtro de unidade/rota: o pedido entra se qualquer linha da base bater com o filtro.
+- O cálculo fica guardado por 1 minuto, então a tela abre mais rápido.
+
+
 ## v4.89.427 — Histórico de Rotas abre no mês atual
 - Ao abrir o Histórico de Rotas, o filtro de mês do topo começa no mês atual (antes vinha em "Todos os meses"). Dá para trocar o mês ou voltar a "Todos os meses" quando quiser.
 - O resumo de pedidos alterados depois do RO (aba Cortes/Trocas ERP) acompanha esse filtro.
