@@ -21,6 +21,12 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## v4.89.426 — Pedidos alterados depois do Romaneio (RO)
+- Histórico de Rotas › Cortes/Trocas ERP: no topo agora aparece quantos pedidos foram alterados depois de entrar em RO, quantos entraram em RO no mês e a %, com um card por tipo (Corte, Removido, Adicionado, Restaurado). Segue o filtro de mês do topo da tela; em "Todos os meses" mostra o mês atual.
+- Indicadores › Pedidos & Rotas: novo bloco "Alterados após o Romaneio", com o mesmo resumo e a lista dos pedidos alterados (cliente, hora do RO, itens e quantidades antes → depois). Respeita mês e unidade do topo.
+- Só conta alteração feita DEPOIS do pedido entrar em RO; edição do comercial antes do RO não entra. Sem agrupamento por vendedor (quem altera é o comercial).
+
+
 ## 2026-12-07, Gabriel: CME: botão selecionado dos filtros bem destacado — v4.89.425
 Onde: `index.html`, CSS `#page-cme .cme-seg.on` (e `.cme-seg.on b`). Por quê: pedido do Gabriel (2026-12-07): às vezes nem parecia que o filtro estava selecionado.
 O botão selecionado fica azul cheio, com texto branco em negrito, um "✓" na frente, o número em um selo claro e um brilho em volta. Vale para todos os botões de seleção da CME (Abertos/Encerrados/Todos, Hoje/Ontem e Situação). Os não selecionados continuam discretos.
