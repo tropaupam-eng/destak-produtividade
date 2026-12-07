@@ -21,6 +21,15 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-07, Gabriel: CME: a lista abre em "Abertos · Hoje" — v4.89.424
+Onde: `index.html`, aba CME: `cmeAbrirPagina` (zera os filtros ao entrar), novo `_cmeDiaAtivo`, `cmeDia` e o aviso em `cmeRender`. Por quê: pedido do Gabriel (2026-12-07): ao chegar na página, iniciar com o filtro "aberto hoje"; se nada for escolhido, continua em hoje.
+Ao entrar na CME: aba Abertos, dia Hoje, sem setor, situação nem busca. Na aba Abertos, sem dia nem período escolhido vale Hoje (clicar de novo em Hoje ou em Ontem volta para Hoje). Nas abas Encerrados e Todos o padrão continua sendo todos os dias.
+Para não esconder chamado parado: se houver chamados abertos de dias anteriores, aparece o aviso "Há N chamado(s) aberto(s) de dias anteriores que não aparecem aqui" com o botão "Ver todos os dias" (único jeito de ver todos de uma vez; "✕ Limpar" volta a Hoje). Escolher Ontem ou um período também mostra os antigos.
+Só tela: nada é gravado e não precisa de SQL.
+Como desfazer: reverter este commit.
+Pendente/risco: o indicador "Em aberto" do topo conta todos os abertos, enquanto a lista começa só com os de hoje; o aviso existe para explicar a diferença.
+
+
 ## 2026-12-04, Gabriel: CME: campos de período separados dos botões Hoje/Ontem — v4.89.423
 Onde: `index.html`, aba CME: faixa de dias em `cmeRender` e CSS `.cme-periodo`. Por quê: pedido do Gabriel (2026-12-04): separar mais a data inicial e a final, para não confundir.
 Os campos ficam numa caixa com borda tracejada, com o título "OU ESCOLHA UM PERÍODO" e os rótulos "Data inicial" e "Data final" (antes "De" e "Até"). Funcionamento igual ao da v4.89.422.
