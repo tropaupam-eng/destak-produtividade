@@ -21,6 +21,14 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-07, Gabriel: CME: botão selecionado dos filtros bem destacado — v4.89.425
+Onde: `index.html`, CSS `#page-cme .cme-seg.on` (e `.cme-seg.on b`). Por quê: pedido do Gabriel (2026-12-07): às vezes nem parecia que o filtro estava selecionado.
+O botão selecionado fica azul cheio, com texto branco em negrito, um "✓" na frente, o número em um selo claro e um brilho em volta. Vale para todos os botões de seleção da CME (Abertos/Encerrados/Todos, Hoje/Ontem e Situação). Os não selecionados continuam discretos.
+Só visual: nada é gravado e não precisa de SQL.
+Como desfazer: reverter este commit.
+Pendente/risco: nenhum novo.
+
+
 ## 2026-12-07, Gabriel: CME: a lista abre em "Abertos · Hoje" — v4.89.424
 Onde: `index.html`, aba CME: `cmeAbrirPagina` (zera os filtros ao entrar), novo `_cmeDiaAtivo`, `cmeDia` e o aviso em `cmeRender`. Por quê: pedido do Gabriel (2026-12-07): ao chegar na página, iniciar com o filtro "aberto hoje"; se nada for escolhido, continua em hoje.
 Ao entrar na CME: aba Abertos, dia Hoje, sem setor, situação nem busca. Na aba Abertos, sem dia nem período escolhido vale Hoje (clicar de novo em Hoje ou em Ontem volta para Hoje). Nas abas Encerrados e Todos o padrão continua sendo todos os dias.
