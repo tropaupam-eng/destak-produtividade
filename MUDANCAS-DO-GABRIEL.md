@@ -21,6 +21,11 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## v4.89.427 — Histórico de Rotas abre no mês atual
+- Ao abrir o Histórico de Rotas, o filtro de mês do topo começa no mês atual (antes vinha em "Todos os meses"). Dá para trocar o mês ou voltar a "Todos os meses" quando quiser.
+- O resumo de pedidos alterados depois do RO (aba Cortes/Trocas ERP) acompanha esse filtro.
+
+
 ## v4.89.426 — Pedidos alterados depois do Romaneio (RO)
 - Histórico de Rotas › Cortes/Trocas ERP: no topo agora aparece quantos pedidos foram alterados depois de entrar em RO, quantos entraram em RO no mês e a %, com um card por tipo (Corte, Removido, Adicionado, Restaurado). Segue o filtro de mês do topo da tela; em "Todos os meses" mostra o mês atual.
 - Indicadores › Pedidos & Rotas: novo bloco "Alterados após o Romaneio", com o mesmo resumo e a lista dos pedidos alterados (cliente, hora do RO, itens e quantidades antes → depois). Respeita mês e unidade do topo.
