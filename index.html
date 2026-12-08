@@ -10566,7 +10566,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.431';
+const APP_VERSION = '4.89.432';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -20962,6 +20962,7 @@ const _CME = { chamados:[], tent:{}, etapas:{}, setores:[], statusF:'abertos', s
 // tipo: acao (ação do usuário, com duração) | falha_acao (ação deu erro) | clique_ignorado (clique descartado porque
 // outra ação estava rodando — é assim que "o botão não faz nada" aparece) | falha_rede (chamada cme_* deu erro/timeout)
 // | lento (chamada cme_* >= 3 s) | carga (carregar chamados, com duração) | travada (tela congelada >= 1 s, só com a aba aberta)
+// | abertura_pagina (tela congelada >= 1 s nos primeiros 15 s da página = carregamento do Cronos, não da CME; v4.89.432)
 // | erro_js (erro de JavaScript com a aba aberta) | abriu_aba | conexao (ficou offline/online).
 // Consultar: select criado_em at time zone 'America/Bahia', tipo, acao, usuario, duracao_ms, mensagem from cme_log_uso order by criado_em desc;
 const _CMELOG = { fila:[], sessao:Math.random().toString(36).slice(2,10), timer:null, enviando:false, falhas:0 };
@@ -21024,12 +21025,22 @@ window.addEventListener('unhandledrejection', e => {
 });
 window.addEventListener('offline', () => { if(_cmeLogAtiva()) cmeLog('conexao', 'offline', { ok:false }); });
 window.addEventListener('online',  () => { if(_cmeLogAtiva()) cmeLog('conexao', 'online',  { ok:true }); });
-// tela congelada: tarefas longas do navegador (>= 1 s) enquanto a aba CME está aberta
+// tela congelada: tarefas longas do navegador (>= 1 s) enquanto a aba CME está aberta.
+// v4.89.432: a análise do log de 07/12 mostrou que TODAS as travadas registradas até então (10, de 03/12 a
+// 07/12) caíram nos primeiros 6 s depois de a página abrir, nenhuma no meio de uma ação: era o Cronos inteiro
+// carregando (com a CME como última aba), não a CME. Agora a tarefa longa que COMEÇA nos primeiros 15 s da
+// página vai como tipo 'abertura_pagina' (não conta como travada da aba); as demais seguem como 'travada'.
+// inicio_ms = quando a tarefa começou, em ms desde o início do carregamento da página.
+const _CME_BOOT_MS = 15000;
 try{
   if(window.PerformanceObserver && (PerformanceObserver.supportedEntryTypes || []).indexOf('longtask') >= 0){
     new PerformanceObserver(list => {
       if(!_cmeLogAtiva()) return;
-      list.getEntries().forEach(en => { if(en.duration >= 1000) cmeLog('travada', 'tarefa_longa', { ok:false, ms:en.duration, ctx:{ acao_em_andamento:_CME.ocupadoAcao || null, carregando:!!_CME.carregando } }); });
+      list.getEntries().forEach(en => {
+        if(en.duration < 1000) return;
+        const ctx = { acao_em_andamento:_CME.ocupadoAcao || null, carregando:!!_CME.carregando, inicio_ms:Math.round(en.startTime) };
+        cmeLog(en.startTime < _CME_BOOT_MS ? 'abertura_pagina' : 'travada', 'tarefa_longa', { ok:false, ms:en.duration, ctx });
+      });
     }).observe({ entryTypes:['longtask'] });
   } else {
     let ult = Date.now();
@@ -30047,6 +30058,10 @@ document.addEventListener('DOMContentLoaded', ()=>{
     const ultimaPag = _pfLogin === 'qualidade' ? 'checklist-alho' : (localStorage.getItem('destak_pagina_atual') || 'dashboard');
     const tabEl = document.querySelector('.sidebar-item[data-page="'+ultimaPag+'"]');
     showPage(ultimaPag, tabEl || undefined);
+    // v4.89.432: anota qual página já foi aberta aqui, para o iniciarApp() não abrir a CME de novo logo em
+    // seguida (ver _lastPag lá; as outras páginas seguem abrindo duas vezes, de propósito). Antes a CME
+    // carregava duas vezes ao abrir o Cronos: carga dupla dos chamados e "clique_ignorado" falso no log (07/12).
+    window._paginaRestauradaNoBoot = localStorage.getItem('destak_pagina_atual');
     // Atualizar badge de erros periodicamente (a cada 5 min)
     setInterval(atualizarBadgeErros, 5 * 60 * 1000);
     // Verificar se há uma versão nova publicada — verificarNovaVersao() existia
@@ -59255,7 +59270,14 @@ async function iniciarApp(){
     // Admin e outros perfis sem redirect específico: restaurar última página ou ir para dashboard
     const _lastPag = localStorage.getItem('destak_pagina_atual') || 'dashboard';
     const _tabEl = document.querySelector('.sidebar-item[data-page="'+_lastPag+'"]');
-    showPage(_lastPag, _tabEl || undefined);
+    // Se a abertura da página (DOMContentLoaded) já restaurou ESTA página e ela continua na tela, não abre de
+    // novo. A marca vale uma vez só: num novo login sem recarregar, a página é aberta normalmente.
+    // Só para a CME: ela busca tudo sozinha e não depende do que o iniciarApp() carrega antes daqui. Outras
+    // páginas podem depender (ex.: Absenteísmo monta as abas com as permissões do filtrarSidebarPorPerfil),
+    // e para elas a 2ª abertura continua sendo a que mostra a tela certa.
+    const _jaRestaurada = _lastPag === 'cme' && window._paginaRestauradaNoBoot === _lastPag && !!document.getElementById('page-'+_lastPag)?.classList.contains('active');
+    window._paginaRestauradaNoBoot = null;
+    if(!_jaRestaurada) showPage(_lastPag, _tabEl || undefined);
   }
   // ── Limpar duplicatas do BASE_DATA no localStorage (fix valores inflados) ──
   try{
