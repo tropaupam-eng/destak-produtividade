@@ -21,6 +21,15 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## v4.89.429 — Cortes/Trocas ERP: lista filtrada, detalhes do pedido e rota certa
+- Aba Cortes/Trocas ERP: a lista agora segue o mês e a rota do topo (antes mostrava os 500 mais recentes de qualquer mês/rota). Uma linha por pedido, só com alteração depois de entrar em RO — mesma regra do resumo. Os botões (Todos/Cortes/Removidos/Adicionados/Restaurados) e o selo da aba batem com os cards.
+- Clicar no pedido abre os detalhes: situação no ERP, entrada em RO, carga, rota, valor, data do pedido, motivo do corte (se registrado) e os itens alterados com quantidade antes → depois.
+- Com um tipo escolhido no filtro, a linha e os detalhes mostram só os itens daquele tipo.
+- Item novo aparece como "0 → 120" (antes aparecia um traço).
+- Correção do filtro de rota: a rota vem da carga do pedido (antes usava a base operacional, vazia para a maioria; rotas como CAPIM GROSSO e ARARIPINA davam 0).
+- Leitura mais segura: ordem estável, nova tentativa se o banco estourar o tempo, e o cálculo do mês é guardado por 1 minuto.
+
+
 ## v4.89.428 — Resumo de alterados após o RO: filtro de rota e correções
 - Aba Cortes/Trocas ERP: o resumo (pedidos alterados, entraram em RO e %) agora respeita também o filtro de rota do topo do Histórico de Rotas.
 - Correção: a leitura dos dados podia repetir ou pular pedidos (muitos registros com o mesmo horário). Agora a ordem é estável.

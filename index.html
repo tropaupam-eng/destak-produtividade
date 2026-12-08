@@ -5869,7 +5869,7 @@ body.light-theme{
   <!-- ── ABA CORTES/TROCAS ERP (comparação de item/quantidade entre exportações da planilha de atualizações) ── -->
   <div id="hist-pane-cortes" style="display:none">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px">
-      <p style="font-size:.83rem;color:var(--text-secondary);max-width:680px">A partir de 2026-08-15 a planilha de atualizações do ERP passou a trazer item (mercadoria) e quantidade por linha. Aqui aparece quando um pedido teve a quantidade de algum item reduzida frente à primeira vez que vimos esse item, ou quando um item some/aparece entre uma exportação e outra. Revisão manual — não altera nenhum cálculo de OTIF.</p>
+      <p style="font-size:.83rem;color:var(--text-secondary);max-width:680px">Pedidos que entraram em Romaneio (RO) no mês e tiveram algum item alterado (corte, removido, adicionado ou restaurado) <b>depois</b> de entrar em RO — segue o mês e a rota escolhidos no topo. Clique em um pedido para ver os detalhes. Revisão manual — não altera nenhum cálculo de OTIF.</p>
       <button onclick="carregarCortesErp();carregarBloqueiosErp()" style="background:var(--bg-card2);color:var(--text-secondary);border:1px solid var(--border-med);border-radius:8px;padding:7px 16px;font-size:.83rem;cursor:pointer;font-weight:600"><span data-feather="refresh-cw" style="width:13px;height:13px;vertical-align:-2px"></span> Atualizar</button>
     </div>
 
@@ -10596,7 +10596,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.428';
+const APP_VERSION = '4.89.429';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -44967,12 +44967,30 @@ function _htmlLinhaCorte(x, reg){
 async function _altRoPaginado(url, max){
   const out = [];
   for(let off = 0; off < max; off += 1000){
-    const r = await supaFetch(url + '&limit=1000&offset=' + off, {_quiet:true});   // erro de rede/banco sobe para a tela (não mostra número parcial como se fosse total)
+    let r; try{ r = await supaFetch(url + '&limit=1000&offset=' + off, {_quiet:true}); }catch(e){ await new Promise(z => setTimeout(z, 1500)); r = await supaFetch(url + '&limit=1000&offset=' + off, {_quiet:true}); }   // 1 nova tentativa; erro de rede/banco sobe para a tela (não mostra número parcial como se fosse total)
     if(!r || !r.length) return out;
     out.push(...r);
     if(r.length < 1000) return out;
   }
   throw new Error('Mais de ' + max + ' registros: resultado cortado, não dá para calcular com segurança');
+}
+// Busca pesada (pedidos que entraram em RO no mês + alterações detectadas desde o início do mês), uma vez por mês: trocar rota/unidade só refaz o filtro
+const _altRoBaseCache = new Map();
+function _altRoBase(mes){
+  const c = _altRoBaseCache.get(mes);
+  if(c && Date.now() - c.t < 60000) return c.p;
+  const p = _altRoBaseReal(mes);
+  _altRoBaseCache.set(mes, { t: Date.now(), p });
+  p.catch(() => _altRoBaseCache.delete(mes));
+  return p;
+}
+async function _altRoBaseReal(mes){
+    const ini = mes + '-01T03:00:00Z', fim = _proximoMes(mes) + '-01T03:00:00Z';   // mês no horário da Bahia (UTC-3)
+    const [infos, alts] = await Promise.all([
+      _altRoPaginado('pedidos_info_erp?select=pedido,cliente,entrou_ro_em,situacao,carga_erp,rota_codigo_erp,valor,volume,data_pedido,unidade_erp&entrou_ro_em=gte.' + ini + '&entrou_ro_em=lt.' + fim + '&order=pedido.asc,id.asc', 30000),
+      _altRoPaginado('pedidos_alteracoes_erp?select=pedido,tipo,descricao,mercadoria,quantidade_antes,quantidade_depois,detectado_em&detectado_em=gte.' + ini + '&order=detectado_em.asc,id.asc', 60000)
+    ]);
+  return { infos, alts };
 }
 const _altRoCache = new Map();
 function _altRoCalc(mes, undSel, rotaSel){
@@ -44984,13 +45002,12 @@ function _altRoCalc(mes, undSel, rotaSel){
   return p;
 }
 async function _altRoCalcReal(mes, undSel, rotaSel){
-    const ini = mes + '-01T03:00:00Z', fim = _proximoMes(mes) + '-01T03:00:00Z';   // mês no horário da Bahia (UTC-3)
-    const [infos, alts] = await Promise.all([
-      _altRoPaginado('pedidos_info_erp?select=pedido,cliente,entrou_ro_em&entrou_ro_em=gte.' + ini + '&entrou_ro_em=lt.' + fim + '&order=pedido.asc,id.asc', 30000),
-      _altRoPaginado('pedidos_alteracoes_erp?select=pedido,tipo,descricao,mercadoria,quantidade_antes,quantidade_depois,detectado_em&detectado_em=gte.' + ini + '&order=detectado_em.asc,id.asc', 60000)
-    ]);
+    const { infos, alts } = await _altRoBase(mes);
     let universo = infos;
     if(undSel || rotaSel){   // unidade (topo dos Indicadores) e/ou rota (Histórico de Rotas): confere na base operacional
+      // Rota: a do filtro é a rota da CARGA (demandas_rota.rota). O pedido está na rota se a carga dele (carga_erp) é dessa rota; se não tiver carga cadastrada, vale a rota da base operacional.
+      const cargasRota = new Set();
+      if(rotaSel){ (await _altRoPaginado('demandas_rota?select=carga&rota=eq.' + encodeURIComponent(rotaSel) + '&carga=not.is.null&order=id.asc', 20000)).forEach(d => cargasRota.add(String(d.carga))); }
       const und = {}, rota = {};   // pedido -> conjunto de valores (a base pode ter mais de uma linha por pedido)
       const lista = infos.map(i => String(i.pedido));
       const lotes = []; for(let i = 0; i < lista.length; i += 80) lotes.push(lista.slice(i, i + 80));
@@ -44998,7 +45015,7 @@ async function _altRoCalcReal(mes, undSel, rotaSel){
         const partes = await Promise.all(lotes.slice(i, i + 6).map(c => supaFetch('base_data?pedido=in.(' + c.join(',') + ')&select=pedido,und,rota&limit=5000', {_quiet:true}).catch(()=>[])));
         partes.flat().forEach(b => { if(b && b.pedido != null){ const k = String(b.pedido); (und[k] = und[k] || new Set()).add(b.und); (rota[k] = rota[k] || new Set()).add(b.rota); } });
       }
-      universo = infos.filter(i => (!undSel || und[String(i.pedido)]?.has(undSel)) && (!rotaSel || rota[String(i.pedido)]?.has(rotaSel)));
+      universo = infos.filter(i => (!undSel || und[String(i.pedido)]?.has(undSel)) && (!rotaSel || cargasRota.has(String(i.carga_erp)) || rota[String(i.pedido)]?.has(rotaSel)));
     }
     const infoPor = new Map(universo.map(i => [String(i.pedido), i]));
     const porPed = new Map();
@@ -45030,11 +45047,17 @@ async function carregarResumoAlteradosRo(){
   const rot = mes.slice(5, 7) + '/' + mes.slice(0, 4) + (esc ? '' : ' (mês atual — escolha um mês no filtro do topo)') + (rota ? ' · rota ' + escapeHtml(rota) : '');
   const cab = '<div style="margin-bottom:10px"><b style="font-size:.8rem;letter-spacing:1px;color:var(--text-muted)">PEDIDOS ALTERADOS DEPOIS DO ROMANEIO (RO) · ' + rot + '</b></div>';
   box.innerHTML = cab + '<p style="color:var(--text-muted);font-size:.84rem">Calculando...</p>';
+  const lst = document.getElementById('hist-cortes-container'); if(lst) lst.innerHTML = '<p style="text-align:center;padding:30px;color:var(--text-muted)">Calculando...</p>';
   try{
-    const { universo, porPed } = await _altRoCalc(mes, '', rota);
+    const { universo, infoPor, porPed } = await _altRoCalc(mes, '', rota);
     if(document.getElementById('hist-filtro-mes')?.value !== esc || (document.getElementById('hist-filtro-rota')?.value || '') !== rota) return;   // o filtro mudou durante o cálculo
-    box.innerHTML = cab + _altRoResumoHtml(porPed, universo.length) + '<div style="font-size:.76rem;color:var(--text-muted);margin-bottom:14px">Conta só pedidos que entraram em RO no mês e tiveram item alterado depois de entrar em RO. Detalhe e lista no painel Indicadores › Pedidos & Rotas › Alterados após o Romaneio.</div>';
-  }catch(e){ box.innerHTML = cab + '<p style="color:#dc2626;font-size:.84rem">Erro ao calcular: ' + escapeHtml(e.message) + '</p>'; }
+    box.innerHTML = cab + _altRoResumoHtml(porPed, universo.length) + '<div style="font-size:.76rem;color:var(--text-muted);margin-bottom:14px">Conta só pedidos que entraram em RO no mês e tiveram item alterado depois de entrar em RO. A lista abaixo segue os mesmos filtros (mês e rota).</div>';
+    window._cortesDados = { porPed, infoPor, mes, rota };
+    _cortesFiltro = 'todos'; _cortesAberto = null;
+    _cortesRender();
+    const badge = document.getElementById('hist-cortes-badge');
+    if(badge){ badge.textContent = porPed.size; badge.style.display = porPed.size ? 'inline-block' : 'none'; }
+  }catch(e){ box.innerHTML = cab + '<p style="color:#dc2626;font-size:.84rem">Erro ao calcular: ' + escapeHtml(e.message) + '</p>'; const l2 = document.getElementById('hist-cortes-container'); if(l2) l2.innerHTML = ''; }
 }
 async function carregarPainelAlteradosPosRo(){
   const container = document.getElementById('painel-ind-pedidos-rotas-alt-ro');
@@ -45047,7 +45070,7 @@ async function carregarPainelAlteradosPosRo(){
     const totAlt = porPed.size, totRo = universo.length;
     const TIPOS = _ALT_RO_TIPOS;
     const fmtDH = x => x ? new Date(x).toLocaleString('pt-BR', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit', timeZone:'America/Bahia'}) : '—';
-    const fmtQ = v => v == null ? '—' : Number(v).toLocaleString('pt-BR', {maximumFractionDigits:3});
+    const fmtQ = v => Number(v || 0).toLocaleString('pt-BR', {maximumFractionDigits:3});
     const lista = [...porPed.entries()].map(([ped, itens]) => ({ ped, itens, inf: infoPor.get(ped) })).sort((x, y) => y.itens[y.itens.length - 1].detectado_em.localeCompare(x.itens[x.itens.length - 1].detectado_em));
     const LIM = 300;
     const linhas = lista.slice(0, LIM).map(p =>
@@ -49113,8 +49136,10 @@ async function carregarDivergenciasErp(){
 // 'removido'/'adicionado' são só evidência dentro do que essa planilha trouxe
 // — não é garantido que o pedido em si tenha sido re-exportado toda vez, então
 // tratar 'adicionado' como possível troca, não certeza.
-let _cortesFiltro = 'todos';
-function cortesFiltrar(f){ _cortesFiltro = f; _cortesRender(); }
+// Lista da aba Cortes/Trocas ERP: segue os filtros do topo (mês e rota) e a mesma regra do resumo — só pedidos que entraram em RO no mês,
+// com alteração de item detectada DEPOIS do RO (pedido do Gabriel, 2026-12-07). Uma linha por pedido; clicar abre os detalhes.
+let _cortesFiltro = 'todos', _cortesAberto = null;
+function cortesFiltrar(f){ _cortesFiltro = f; _cortesAberto = null; _cortesRender(); }
 function _cortesRender(){
   const container = document.getElementById('hist-cortes-container');
   const d = window._cortesDados;
@@ -49125,57 +49150,67 @@ function _cortesRender(){
     adicionado: {t:'Adicionado', c:'#6d28d9', bg:'rgba(124,58,237,.14)', d:'Item novo no pedido — possível troca, não certeza'},
     restaurado: {t:'Restaurado', c:'#059669', bg:'rgba(5,150,105,.14)',  d:'Item voltou ao pedido'}
   };
-  const conta = t => d.alteracoes.filter(a=>a.tipo===t).length;
-  const itens = [['todos','Todos',d.alteracoes.length],['corte','Cortes',conta('corte')],['removido','Removidos',conta('removido')],['adicionado','Adicionados (possível troca)',conta('adicionado')]];
-  if(conta('restaurado')) itens.push(['restaurado','Restaurados',conta('restaurado')]);
-  const lista = d.alteracoes.filter(a=>_cortesFiltro==='todos' || a.tipo===_cortesFiltro);
-  const fmtQtd = v => v == null ? '—' : Number(v).toLocaleString('pt-BR', {maximumFractionDigits: 3});
+  const pedidos = [...d.porPed.entries()].map(([ped, itens]) => ({ ped, itens, inf: d.infoPor.get(ped) || {}, tipos: new Set(itens.map(a => a.tipo)) }))
+    .sort((x, y) => y.itens[y.itens.length - 1].detectado_em.localeCompare(x.itens[x.itens.length - 1].detectado_em));
+  const conta = t => pedidos.filter(p => p.tipos.has(t)).length;
+  const itensSeg = [['todos','Todos',pedidos.length],['corte','Cortes',conta('corte')],['removido','Removidos',conta('removido')],['adicionado','Adicionados (possível troca)',conta('adicionado')],['restaurado','Restaurados',conta('restaurado')]];
+  const lista = pedidos.filter(p => _cortesFiltro === 'todos' || p.tipos.has(_cortesFiltro));
+  const fmtQtd = v => Number(v || 0).toLocaleString('pt-BR', {maximumFractionDigits: 3});   // sem quantidade = 0 (item novo: 0 → 120)
   const fmtDH = x => x ? new Date(x).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',timeZone:'America/Bahia'}) : '—';
   const LIM = 300;
-  const linhas = lista.slice(0,LIM).map(a=>{
-    const ti = TIPOS[a.tipo] || {t:a.tipo, c:'var(--text-secondary)', bg:'var(--bg-card2)', d:''};
-    return `<div class="cerp-row cerp-row-ped">
-      <div class="cerp-esp"><div style="font-size:.78rem;color:var(--text-secondary);white-space:nowrap">${fmtDH(a.detectado_em)}</div><div class="cerp-sub">detectado</div></div>
-      <div class="cerp-num">${a.pedido}</div>
-      <div class="cerp-mid"><div class="cerp-l1" title="${escapeHtml(d.clienteMap[a.pedido]||'')}">${escapeHtml(d.clienteMap[a.pedido] || '—')}</div>
-        <div class="cerp-l2">${_chipTxt(ti.c,ti.bg,ti.t,ti.d)}<span style="color:var(--text-primary)">${escapeHtml(a.descricao || a.mercadoria || '')}</span><span>${fmtQtd(a.quantidade_antes)} → ${fmtQtd(a.quantidade_depois)}</span></div></div>
-    </div>`;
+  const linhas = lista.slice(0, LIM).map(p0 => {
+    const vis = _cortesFiltro === 'todos' ? p0.itens : p0.itens.filter(a => a.tipo === _cortesFiltro);   // filtro de tipo: só os itens daquele tipo
+    const p = { ...p0, itens: vis, total: p0.itens.length };
+    const chips = Object.keys(TIPOS).filter(k => vis.some(a => a.tipo === k)).map(k => _chipTxt(TIPOS[k].c, TIPOS[k].bg, TIPOS[k].t + ' ' + vis.filter(a => a.tipo === k).length, TIPOS[k].d)).join('');
+    const aberto = _cortesAberto === p.ped;
+    return '<div class="cerp-row cerp-row-ped" style="cursor:pointer" onclick="cortesAbrir(\'' + p.ped + '\')">' +
+      '<div class="cerp-esp"><div style="font-size:.78rem;color:var(--text-secondary);white-space:nowrap">' + fmtDH(p.itens[p.itens.length - 1].detectado_em) + '</div><div class="cerp-sub">última alteração</div></div>' +
+      '<div class="cerp-num">' + escapeHtml(p.ped) + '</div>' +
+      '<div class="cerp-mid"><div class="cerp-l1" title="' + escapeHtml(p.inf.cliente || '') + '">' + escapeHtml(p.inf.cliente || '—') + '</div><div class="cerp-l2">' + chips + '<span>' + p.itens.length + ' alteração(ões) · entrou em RO ' + fmtDH(p.inf.entrou_ro_em) + '</span><span style="margin-left:auto;color:var(--text-muted)">' + (aberto ? '▲ fechar' : '▼ detalhes') + '</span></div></div>' +
+    '</div>' + (aberto ? '<div id="cortes-det" style="padding:12px 18px 16px 18px;background:var(--bg-card2);border-top:1px solid var(--border)">' + _cortesDetHtml(p, TIPOS, fmtQtd, fmtDH) + '</div>' : '');
   }).join('');
-  container.innerHTML = `<div class="cerp-bar">${_segHtml(itens,_cortesFiltro,'cortesFiltrar')}</div>`
-    + (lista.length ? `<div class="cerp-box">${linhas}</div>${lista.length>LIM?`<p style="font-size:.76rem;color:var(--text-muted);margin-top:8px">Mostrando ${LIM} de ${lista.length}.</p>`:''}` : `<p class="no-data">Nenhum item neste filtro</p>`);
+  container.innerHTML = '<div class="cerp-bar">' + _segHtml(itensSeg, _cortesFiltro, 'cortesFiltrar') + '</div>' +
+    (lista.length ? '<div class="cerp-box">' + linhas + '</div>' + (lista.length > LIM ? '<p style="font-size:.76rem;color:var(--text-muted);margin-top:8px">Mostrando ' + LIM + ' de ' + lista.length + '.</p>' : '') : '<p class="no-data">Nenhum pedido neste filtro</p>');
 }
-async function carregarCortesErp(){
-  carregarResumoAlteradosRo();
-  const container = document.getElementById('hist-cortes-container');
-  const badge = document.getElementById('hist-cortes-badge');
-  if(!container) return;
-  container.innerHTML = '<p style="text-align:center;padding:40px;color:var(--text-muted)">Carregando...</p>';
+// Detalhe do pedido: dados do pedido (já carregados) + itens alterados; rota e motivo registrado são buscados ao abrir
+function _cortesDetHtml(p, TIPOS, fmtQtd, fmtDH){
+  const inf = p.inf, ex = (window._cortesExtra || {})[p.ped];
+  const kv = (k, v) => '<div style="min-width:130px"><div style="font-size:.7rem;font-weight:800;letter-spacing:.4px;color:var(--text-muted)">' + k + '</div><div style="font-size:.86rem;font-weight:600">' + v + '</div></div>';
+  const SIT = { DI:'Digitado', RO:'Romaneio', MA:'Manifesto', VO:'Conferido (volume)', CL:'Faturado', CA:'Cancelado', BC:'Bloqueio de crédito', BG:'Bloqueio gerencial' };
+  const dados = [
+    kv('SITUAÇÃO NO ERP', escapeHtml(SIT[inf.situacao] || inf.situacao || '—')),
+    kv('ENTROU EM RO', fmtDH(inf.entrou_ro_em)),
+    kv('CARGA', escapeHtml(inf.carga_erp || '—')),
+    kv('ROTA', ex ? escapeHtml(ex.rota || ('cód. ' + (inf.rota_codigo_erp || '—'))) : '...'),
+    kv('VALOR DO PEDIDO', inf.valor != null ? Number(inf.valor).toLocaleString('pt-BR', {style:'currency', currency:'BRL'}) : '—'),
+    kv('DATA DO PEDIDO', inf.data_pedido ? inf.data_pedido.split('-').reverse().join('/') : '—')
+  ].join('');
+  const motivo = ex && ex.motivo ? '<div style="margin:10px 0;font-size:.82rem"><b>Motivo registrado:</b> ' + escapeHtml(ex.motivo) + '</div>' : '';
+  const itens = p.itens.map(a => { const t = TIPOS[a.tipo] || {t:a.tipo, c:'var(--text-secondary)'};
+    return '<div style="display:grid;grid-template-columns:100px minmax(0,1fr) 120px 110px;gap:10px;padding:6px 0;border-top:1px solid var(--border);font-size:.8rem;align-items:center"><span style="color:' + t.c + ';font-weight:800">' + t.t + '</span><span>' + escapeHtml((a.descricao || a.mercadoria || '').slice(0, 90)) + '</span><span style="font-weight:700">' + fmtQtd(a.quantidade_antes) + ' → ' + fmtQtd(a.quantidade_depois) + '</span><span style="color:var(--text-muted)">' + fmtDH(a.detectado_em) + '</span></div>'; }).join('');
+  return '<div style="display:flex;gap:22px;flex-wrap:wrap;margin-bottom:10px">' + dados + '</div>' + motivo +
+    '<div style="font-size:.72rem;font-weight:800;letter-spacing:.4px;color:var(--text-muted);margin:6px 0 2px">ITENS ALTERADOS DEPOIS DO RO (' + p.itens.length + ')' + (p.total > p.itens.length ? ' · filtro ativo; o pedido tem ' + p.total + ' alterações no total' : '') + '</div>' + itens;
+}
+window._cortesExtra = {};
+async function cortesAbrir(ped){
+  _cortesAberto = (_cortesAberto === ped) ? null : ped;
+  _cortesRender();
+  if(_cortesAberto !== ped || window._cortesExtra[ped]) return;
   try{
-    const alteracoes = await supaFetch('pedidos_alteracoes_erp?select=*&order=detectado_em.desc&limit=500') || [];
-    if(badge){
-      const total = alteracoes.filter(a => ['corte','removido','adicionado'].includes(a.tipo)).length;
-      badge.textContent = total;
-      badge.style.display = total ? 'inline-block' : 'none';
-    }
-    if(!alteracoes.length){
-      window._cortesDados = null;
-      container.innerHTML = `<p class="no-data">${_ic('check-circle',13)} Nenhum corte ou troca detectado ainda</p>`;
-      return;
-    }
-    // Nome do cliente via pedidos_info_erp, em lotes de 200
-    const numeros = [...new Set(alteracoes.map(a => a.pedido))];
-    const clienteMap = {};
-    for(let i = 0; i < numeros.length; i += 200){
-      const lote = numeros.slice(i, i + 200);
-      const rows = await supaFetch(`pedidos_info_erp?select=pedido,cliente&pedido=in.(${lote.join(',')})`) || [];
-      rows.forEach(r => { clienteMap[r.pedido] = r.cliente; });
-    }
-    window._cortesDados = {alteracoes, clienteMap};
-    _cortesFiltro = 'todos';
-    _cortesRender();
-  }catch(e){
-    container.innerHTML = `<div style="text-align:center;padding:40px;color:#dc2626"><p>Erro ao carregar: ${escapeHtml(e.message)}</p></div>`;
-  }
+    const [bd, mot] = await Promise.all([
+      supaFetch('base_data?pedido=eq.' + encodeURIComponent(ped) + '&select=rota&limit=5', {_quiet:true}).catch(() => []),
+      supaFetch('motivos_corte_pedido?pedido=eq.' + encodeURIComponent(ped) + '&select=*&limit=1', {_quiet:true}).catch(() => [])
+    ]);
+    const rota = (bd || []).map(b => b.rota).find(Boolean) || '';
+    const m = (mot || [])[0];
+    window._cortesExtra[ped] = { rota, motivo: m ? ((m.motivo_key || m.motivo || '') + (m.observacao ? ' — ' + m.observacao : '')) : '' };
+    if(_cortesAberto === ped) _cortesRender();
+  }catch(e){ window._cortesExtra[ped] = { rota:'', motivo:'' }; }
+}
+// "Atualizar" da aba: refaz tudo (descarta o cache de 1 minuto do cálculo)
+async function carregarCortesErp(){
+  _altRoCache.clear(); _altRoBaseCache.clear();
+  await carregarResumoAlteradosRo();
 }
 
 // Pedido com Situacao=BC (bloqueio de crédito) ou BG (bloqueio gerencial) na
