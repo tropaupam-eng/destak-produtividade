@@ -6523,16 +6523,7 @@ body.light-theme{
 #page-checklist-alho .ck-dec-err{outline:2px solid var(--ck-red-c);border-radius:12px;padding:4px;animation:ck-shake .3s}
 #page-checklist-alho #ck-fotos-wrap.req-erro{outline:2px solid var(--ck-red-c);border-radius:12px;padding:10px;background:var(--ck-red-sf);animation:ck-shake .3s}
 @keyframes ck-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
-@media print{
-  body.ck-printing *{visibility:hidden!important}
-  body.ck-printing #ck-laudoPreview,body.ck-printing #ck-laudoPreview *{visibility:visible!important}
-  /* .ck-laudo tem overflow:hidden pra tela (contém o watermark absoluto) — sem
-     sobrescrever aqui, um laudo mais alto que uma página ficava cortado no
-     "Salvar como PDF": o box virava position:absolute;inset:0 (preso à altura
-     de UMA página) e o overflow:hidden escondia tudo que passasse disso, então
-     itens do checklist e alterações no fim do laudo simplesmente sumiam. */
-  body.ck-printing #ck-laudoPreview{position:absolute;inset:0;background:#fff;padding:24px;border:none;max-width:100%;height:auto!important;min-height:100%;overflow:visible!important}
-}
+/* O PDF do laudo não imprime mais esta tela: abre uma página própria (_ck_abrirRelatorioLaudo). */
 </style>
 <div class="ck-w">
   <div class="ck-topbar">
@@ -10596,7 +10587,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.429';
+const APP_VERSION = '4.89.430';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -44985,11 +44976,11 @@ function _altRoBase(mes){
   return p;
 }
 async function _altRoBaseReal(mes){
-    const ini = mes + '-01T03:00:00Z', fim = _proximoMes(mes) + '-01T03:00:00Z';   // mês no horário da Bahia (UTC-3)
-    const [infos, alts] = await Promise.all([
-      _altRoPaginado('pedidos_info_erp?select=pedido,cliente,entrou_ro_em,situacao,carga_erp,rota_codigo_erp,valor,volume,data_pedido,unidade_erp&entrou_ro_em=gte.' + ini + '&entrou_ro_em=lt.' + fim + '&order=pedido.asc,id.asc', 30000),
-      _altRoPaginado('pedidos_alteracoes_erp?select=pedido,tipo,descricao,mercadoria,quantidade_antes,quantidade_depois,detectado_em&detectado_em=gte.' + ini + '&order=detectado_em.asc,id.asc', 60000)
-    ]);
+    const ini = mes + '-01T03:00:00Z', fim = _proximoMes(mes) + '-01T03:00:00Z';   // mês no horário da Bahia (UTC-3)
+    const [infos, alts] = await Promise.all([
+      _altRoPaginado('pedidos_info_erp?select=pedido,cliente,entrou_ro_em,situacao,carga_erp,rota_codigo_erp,valor,volume,data_pedido,unidade_erp&entrou_ro_em=gte.' + ini + '&entrou_ro_em=lt.' + fim + '&order=pedido.asc,id.asc', 30000),
+      _altRoPaginado('pedidos_alteracoes_erp?select=pedido,tipo,descricao,mercadoria,quantidade_antes,quantidade_depois,detectado_em&detectado_em=gte.' + ini + '&order=detectado_em.asc,id.asc', 60000)
+    ]);
   return { infos, alts };
 }
 const _altRoCache = new Map();
@@ -67964,27 +67955,227 @@ function _ck_copiarLaudo() {
   navigator.clipboard.writeText(txt).then(()=>showToast('✅ Laudo copiado!','success')).catch(()=>showToast('Erro ao copiar','error'));
 }
 
-// Baixa o laudo como PDF via diálogo de impressão do navegador (Salvar como PDF) —
-// mesmo padrão já usado no Relatório de Receitas do Mês, sem depender de lib externa.
-function _ck_baixarPdf() {
-  const prev = document.getElementById('ck-laudoText');
-  const txt = prev?.textContent || '';
-  if(!txt || txt.startsWith('O laudo')) { showToast('Gere o laudo primeiro.','warning'); return; }
-  document.body.classList.add('ck-printing');
-  // Badge de conexão (#conn-status) fica fixo no topbar e não obedece o
-  // visibility:hidden do @media print (atualizado por um timer em paralelo) —
-  // esconder via display:none direto garante que não vaze no PDF.
-  const connEl = document.getElementById('conn-status');
-  const connDisplayPrev = connEl ? connEl.style.display : null;
-  if(connEl) connEl.style.display = 'none';
-  const limpar = () => {
-    document.body.classList.remove('ck-printing');
-    if(connEl) connEl.style.display = connDisplayPrev || '';
+// ── LAUDO EM PDF ───────────────────────────────────────────────
+// Mesmo padrão do Relatório de Produtividade (imprimirRelatorioFinanceiro): página própria numa
+// janela nova, com logo, faixa preta por seção, tabelas, assinaturas e rodapé, e o navegador
+// salva em PDF. Antes o PDF era esta tela impressa com o resto escondido por visibility:hidden —
+// o que ficava escondido continuava ocupando espaço, e o laudo saía com páginas em branco e
+// partes cortadas (pedido do usuário, 2026-12-08). Serve tanto o botão "Baixar PDF" (dados do
+// formulário) quanto o "PDF" do Histórico (registro salvo), sem mexer no formulário aberto.
+const _CK_FAIXAS = { bau:[4,10,'°C'], umid_bau:[60,85,'%'], caixas:[4,12,'°C'], galpao:[10,20,'°C'], umid_galpao:[60,85,'%'] };
+
+function _ck_classificar(totalPct, limAprov, limAtenc) {
+  if(totalPct <= limAprov) return {cls:'ok', rotulo:'APROVADO', texto:'dentro do padrão de qualidade'};
+  if(totalPct <= limAtenc) return {cls:'at', rotulo:'ATENÇÃO — APROVADO COM RESSALVA', texto:'com alterações que requerem atenção'};
+  return {cls:'nc', rotulo:'BLOQUEADO — SEGREGAR/REJEITAR', texto:'com alto índice de alterações'};
+}
+
+function _ck_dadosRelatorioDoFormulario() {
+  const val = id => document.getElementById(id)?.value?.trim() || '';
+  const pesoAm = parseFloat(val('ck-q-peso')) || 50;
+  const alteracoes = _ck_alteracoes.map(a => ({
+    tipo:a.tipo, kg:Number(a.kg)||0, pct: pesoAm > 0 ? (Number(a.kg)||0) / pesoAm * 100 : 0, obs:a.obs||''
+  }));
+  const totalKg = alteracoes.reduce((s,a)=>s+a.kg,0);
+  const DECISAO_LBL = {aprovado:'Aprovado', ressalva:'Aprovado com ressalva', segregado:'Segregado', reprovado:'Reprovado'};
+  return {
+    numero: null,
+    item: val('ck-q-item') || 'Alho',
+    data: val('ck-r-data'), hora: val('ck-r-hora'), fornecedor: val('ck-r-fornecedor'), nf: val('ck-r-nf'),
+    lote: val('ck-r-lote'), unidade: val('ck-r-unidade'), responsavel: val('ck-r-responsavel'),
+    caixas: val('ck-r-caixas'), peso: val('ck-r-peso'), placa: val('ck-r-placa').toUpperCase(),
+    transportadora: val('ck-r-transportadora'), fabricacao: val('ck-r-fabricacao'), validade: val('ck-r-validade'),
+    temps: { bau:val('ck-t-bau'), umid_bau:val('ck-t-umidade'), caixas:val('ck-t-caixas'), galpao:val('ck-t-galpao'), umid_galpao:val('ck-t-umidgalpao') },
+    itens: _CK_ITEMS.map(it => ({ id:it.id, txt:it.txt, crit:it.crit, status:_ck_ciState[it.id]||'', obs:val('ck-ci-obs-txt-'+it.id) })),
+    amostraFornecedor: val('ck-q-fornecedor') || val('ck-r-fornecedor'),
+    amostraData: val('ck-q-data') || val('ck-r-data'),
+    pesoAmostra: pesoAm, alteracoes,
+    totalPct: pesoAm > 0 ? totalKg / pesoAm * 100 : 0,
+    limAprov: parseFloat(val('ck-lim-aprovado')) || 5, limAtenc: parseFloat(val('ck-lim-atencao')) || 10,
+    obsExtra: val('ck-q-obs-extra'),
+    decisao: DECISAO_LBL[_ck_decisaoSel] || '',
+    justificativa: val('ck-d-justificativa'), decResp: val('ck-d-responsavel'), decAssin: val('ck-d-assinatura'),
+    fotos: _ck_fotos.map(f => f.previewUrl || f.url).filter(Boolean),
   };
-  window.addEventListener('afterprint', limpar, {once:true});
-  window.print();
-  // Fallback: alguns navegadores (ex: impressão cancelada em certos mobile) não disparam afterprint
-  setTimeout(limpar, 2000);
+}
+
+function _ck_dadosRelatorioDoRegistro(r) {
+  let o = {};
+  try { o = JSON.parse(r.obs||'{}') || {}; } catch(e) {}
+  const pesoAm = Number(o.peso_amostra) || 50;
+  const alteracoes = (Array.isArray(o.alteracoes) ? o.alteracoes : []).map(a => {
+    const kg = Number(a.kg)||0;
+    return { tipo:a.tipo, kg, pct: typeof a.pct === 'number' ? a.pct : (pesoAm > 0 ? kg / pesoAm * 100 : 0), obs:a.obs||'' };
+  });
+  const totalKg = alteracoes.reduce((s,a)=>s+a.kg,0);
+  const DECISAO_LBL = {aprovado:'Aprovado', aprovado_ressalva:'Aprovado com ressalva', segregado:'Segregado', rejeitado:'Reprovado'};
+  return {
+    numero: 'CKA-' + String(r.id).padStart(6,'0'),
+    item: o.item_laudo || 'Alho',
+    data: r.data, hora: r.hora, fornecedor: r.fornecedor, nf: r.nota_fiscal, lote: r.lote, unidade: r.unidade,
+    responsavel: r.responsavel, caixas: r.qtd_caixas, peso: r.peso_kg, placa: r.placa,
+    transportadora: r.transportadora, fabricacao: r.data_fabricacao, validade: r.data_validade,
+    temps: { bau:r.temp_bau, umid_bau:r.umid_bau, caixas:r.temp_caixas, galpao:r.temp_galpao, umid_galpao:r.umid_galpao },
+    itens: Array.isArray(r.itens) ? r.itens : [],
+    amostraFornecedor: o.fornecedor_laudo || r.fornecedor, amostraData: r.data,
+    pesoAmostra: pesoAm, alteracoes,
+    totalPct: typeof o.total_pct === 'number' ? o.total_pct : (pesoAm > 0 ? totalKg / pesoAm * 100 : 0),
+    // limites CONGELADOS na emissão (registros antigos sem o campo: 5/10, o padrão da época)
+    limAprov: typeof o.limite_aprovado === 'number' ? o.limite_aprovado : 5,
+    limAtenc: typeof o.limite_atencao  === 'number' ? o.limite_atencao  : 10,
+    obsExtra: o.obs_extra || '',
+    decisao: DECISAO_LBL[r.decisao] || r.decisao || '',
+    justificativa: '', decResp: r.ass_recebimento || '', decAssin: r.ass_qualidade || '',
+    fotos: (Array.isArray(r.fotos) ? r.fotos : []).map(f => f && f.url).filter(Boolean),
+  };
+}
+
+function _ck_abrirRelatorioLaudo(d) {
+  const esc    = s => escapeHtml(String(s==null?'':s));
+  const vazio  = v => v==null || String(v).trim()==='';
+  const tx     = v => vazio(v) ? '<span class="nd">—</span>' : esc(v);
+  const fData  = s => vazio(s) ? '' : new Date(String(s).slice(0,10)+'T12:00:00').toLocaleDateString('pt-BR');
+  const fNum   = (v, c=1) => Number(v||0).toLocaleString('pt-BR',{minimumFractionDigits:c, maximumFractionDigits:c});
+  const fLivre = v => vazio(v) ? '' : Number(v).toLocaleString('pt-BR',{maximumFractionDigits:2});
+  const logo   = new URL('assets/logo-destak-prime-vermelha.svg', location.href).href;
+  const agora  = new Date().toLocaleString('pt-BR',{timeZone:'America/Bahia', day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit'});
+  const item   = String(d.item || 'Alho');
+
+  const totalKg  = d.alteracoes.reduce((s,a)=>s+(Number(a.kg)||0),0);
+  const totalPct = Number(d.totalPct) || 0;
+  const cl = _ck_classificar(totalPct, d.limAprov, d.limAtenc);
+  const itens = d.itens || [];
+  const nOk = itens.filter(i=>i.status==='ok').length, nNc = itens.filter(i=>i.status==='nc').length, nNa = itens.filter(i=>i.status==='na').length;
+  const nSem = itens.length - nOk - nNc - nNa;
+  const decCls = /reprov/i.test(d.decisao) ? 'nc' : /segreg|ressalva/i.test(d.decisao) ? 'at' : d.decisao ? 'ok' : '';
+
+  // Resumo no topo
+  const caixa = (rot, val, cls, sub) => '<div class="cx '+(cls||'')+'"><div class="rot">'+esc(rot)+'</div><div class="val">'+esc(val)+'</div>'+(sub?'<div class="sub">'+esc(sub)+'</div>':'')+'</div>';
+  const resumo = '<div class="resumo">'
+    + caixa('Decisão do lote', d.decisao || 'Não definida', decCls)
+    + caixa('Classificação', cl.rotulo, cl.cls)
+    + caixa('Alterações na amostra', fNum(totalPct)+'%', cl.cls, fNum(totalKg)+' kg de '+fNum(d.pesoAmostra)+' kg')
+    + caixa('Checklist de inspeção', nOk+' de '+itens.length+' conformes', nNc ? 'nc' : (nSem ? 'at' : 'ok'),
+        nNc+' não conforme(s) · '+nNa+' N/A'+(nSem ? ' · '+nSem+' sem resposta' : ''))
+    + '</div>';
+
+  // 1. Dados do recebimento (pares rótulo/valor, 2 por linha)
+  const pares = [
+    ['Data / hora', fData(d.data) + (vazio(d.hora) ? '' : ' às ' + d.hora)],
+    ['Fornecedor', d.fornecedor], ['Nota fiscal', d.nf], ['Lote', d.lote],
+    ['Unidade / CD', d.unidade], ['Responsável pela conferência', d.responsavel],
+    ['Qtd. de caixas', fLivre(d.caixas)], ['Peso total', vazio(d.peso) ? '' : fLivre(d.peso)+' kg'],
+    ['Placa do veículo', d.placa], ['Transportadora', d.transportadora],
+    ['Data de fabricação', fData(d.fabricacao)], ['Data de validade', fData(d.validade)],
+  ];
+  let kv = '';
+  for(let i=0;i<pares.length;i+=2){
+    const b = pares[i+1];
+    kv += '<tr><th>'+esc(pares[i][0])+'</th><td>'+tx(pares[i][1])+'</td>'
+       + (b ? '<th>'+esc(b[0])+'</th><td>'+tx(b[1])+'</td>' : '<th></th><td></td>') + '</tr>';
+  }
+  const secReceb = '<h2>1. Dados do recebimento</h2><table class="kv"><tbody>'+kv+'</tbody></table>';
+
+  // 2. Temperatura e umidade
+  const MEDICOES = [['Temperatura do baú','bau'],['Umidade do baú','umid_bau'],['Temperatura das caixas','caixas'],['Temperatura do galpão do alho','galpao'],['Umidade do galpão do alho','umid_galpao']];
+  const linhasTemp = MEDICOES.map(([rot,k]) => {
+    const v = d.temps ? d.temps[k] : null;
+    const [min,max,un] = _CK_FAIXAS[k];
+    const faixa = fLivre(min)+' a '+fLivre(max)+' '+un;
+    if(vazio(v)) return '<tr><td class="tl">'+esc(rot)+'</td><td class="c"><span class="nd">Não informado</span></td><td class="c">'+esc(faixa)+'</td><td class="c"><span class="nd">—</span></td></tr>';
+    const n = Number(v), dentro = n >= min && n <= max;
+    return '<tr><td class="tl">'+esc(rot)+'</td><td class="c"><b>'+esc(fLivre(n)+' '+un)+'</b></td><td class="c">'+esc(faixa)+'</td><td class="c '+(dentro?'st-ok':'st-nc')+'">'+(dentro?'Dentro da faixa':'Fora da faixa')+'</td></tr>';
+  }).join('');
+  const secTemp = '<h2>2. Temperatura e umidade</h2><table><colgroup><col style="width:40%"><col style="width:20%"><col style="width:20%"><col style="width:20%"></colgroup>'
+    + '<thead><tr><th class="tl">Medição</th><th class="c">Valor</th><th class="c">Faixa de referência</th><th class="c">Situação</th></tr></thead><tbody>'+linhasTemp+'</tbody></table>';
+
+  // 3. Checklist de inspeção
+  const ST = {ok:['Conforme','st-ok'], nc:['Não conforme','st-nc'], na:['N/A','st-na']};
+  const linhasCk = itens.length ? itens.map(it => {
+    const st = ST[it.status] || ['Sem resposta','st-at'];
+    return '<tr'+(it.status==='nc'?' class="nc"':'')+'><td class="c">'+esc(it.id)+'</td><td class="tl">'+esc(it.txt)+'</td><td class="c">'+esc(it.crit||'')+'</td><td class="'+st[1]+'">'+st[0]+'</td><td class="tl">'+tx(it.obs)+'</td></tr>';
+  }).join('') : '<tr><td colspan="5" class="tl"><span class="nd">Sem itens registrados.</span></td></tr>';
+  const secCk = '<h2>3. Checklist de inspeção</h2><table class="ck"><colgroup><col style="width:5%"><col style="width:52%"><col style="width:6%"><col style="width:13%"><col style="width:24%"></colgroup>'
+    + '<thead><tr><th class="c">Nº</th><th class="tl">Item verificado</th><th class="c">Crit.</th><th>Resultado</th><th class="tl">Observação</th></tr></thead><tbody>'+linhasCk+'</tbody></table>';
+
+  // 4. Análise de qualidade (amostragem)
+  const linhasAlt = d.alteracoes.length ? d.alteracoes.map(a =>
+    '<tr><td class="tl">'+esc(a.tipo)+'</td><td>'+fNum(a.kg)+'</td><td>'+fNum(a.pct)+'%</td><td class="tl">'+tx(a.obs)+'</td></tr>'
+  ).join('') : '<tr><td colspan="4" class="tl"><span class="nd">Nenhuma alteração registrada.</span></td></tr>';
+  const secQual = '<h2>4. Análise de qualidade — amostragem</h2>'
+    + '<p class="info">Item: <b>'+esc(item)+'</b> &nbsp;·&nbsp; Fornecedor: <b>'+tx(d.amostraFornecedor)+'</b> &nbsp;·&nbsp; Data: <b>'+tx(fData(d.amostraData))+'</b> &nbsp;·&nbsp; Amostra avaliada: <b>'+fNum(d.pesoAmostra)+' kg</b></p>'
+    + '<table><colgroup><col style="width:34%"><col style="width:16%"><col style="width:16%"><col style="width:34%"></colgroup>'
+    + '<thead><tr><th class="tl">Tipo de alteração</th><th>Quantidade (kg)</th><th>% da amostra</th><th class="tl">Observação</th></tr></thead><tbody>'+linhasAlt
+    + '<tr class="tot"><td class="tl">Total de alterações</td><td>'+fNum(totalKg)+'</td><td>'+fNum(totalPct)+'%</td><td></td></tr></tbody></table>'
+    + '<div class="classif '+cl.cls+'"><b>Classificação: '+esc(cl.rotulo)+'</b> — a carga apresenta-se '+esc(cl.texto)+'.'
+    + '<div class="lim">Limites usados neste laudo: aprovado até '+fNum(d.limAprov)+'% · atenção até '+fNum(d.limAtenc)+'% · acima disso, bloqueado.</div></div>'
+    + (vazio(d.obsExtra) ? '' : '<p class="info"><b>Observação adicional:</b> '+esc(d.obsExtra)+'</p>');
+
+  // 5. Decisão do lote
+  const secDec = '<h2>5. Decisão do lote</h2><table class="kv"><tbody>'
+    + '<tr><th>Decisão</th><td colspan="3"><b class="'+(decCls?'st-'+decCls:'')+'">'+tx(d.decisao || 'Não definida')+'</b></td></tr>'
+    + (vazio(d.justificativa) ? '' : '<tr><th>Justificativa</th><td colspan="3">'+esc(d.justificativa)+'</td></tr>')
+    + '<tr><th>Responsável pela decisão</th><td>'+tx(d.decResp)+'</td><th>Assinatura / matrícula</th><td>'+tx(d.decAssin)+'</td></tr>'
+    + '</tbody></table>';
+
+  // 6. Fotos
+  const secFotos = d.fotos.length
+    ? '<h2>6. Fotos do produto ('+d.fotos.length+')</h2><div class="fotos">'
+      + d.fotos.map((u,i) => '<div class="foto"><img src="'+esc(u)+'" alt="Foto '+(i+1)+'"><div>Foto '+(i+1)+'</div></div>').join('')
+      + '</div>'
+    : '';
+
+  const css = '@page{size:A4;margin:12mm}*{box-sizing:border-box}:root{color-scheme:light}html,body{background:#fff}'
+    + 'body{font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;font-size:11px;margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}@media screen{body{padding:28px 40px;max-width:1100px;margin:0 auto}}'
+    + '.cab{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #d71920;padding-bottom:10px;margin-bottom:12px}.cab img{height:46px}'
+    + '.cab .tt{text-align:right}.cab .tt h1{font-size:17px;margin:0 0 3px}.cab .tt div{font-size:10.5px;color:#555}.cab .tt .num{font-size:12px;color:#1a1a1a;font-weight:700}'
+    + '.filtros{margin:0 0 10px;font-size:11px}'
+    + 'h2{font-size:13px;background:#1a1a1a;color:#fff;padding:5px 8px;margin:14px 0 6px;border-radius:3px;break-after:avoid;page-break-after:avoid}'
+    + 'table{width:100%;border-collapse:collapse;table-layout:fixed;margin-bottom:6px}thead{display:table-header-group}'
+    + 'th,td{border:1px solid #cfcfcf;padding:4px 6px;text-align:right;background:#fff;color:#1a1a1a;vertical-align:top;overflow-wrap:anywhere}th{background:#f1f1f1;font-size:10px}'
+    + '.tl{text-align:left}.c{text-align:center}tr{break-inside:avoid;page-break-inside:avoid}tr.tot td{font-weight:700;background:#f7f7f7}'
+    + 'table.kv th{text-align:left;width:19%;font-size:10px;color:#444}table.kv td{text-align:left;width:31%}'
+    + 'table.ck td:nth-child(4),table.ck th:nth-child(4){text-align:left}tr.nc td{background:#fdf1f1}'
+    + '.st-ok{color:#0e7c66;font-weight:700}.st-nc{color:#c23b3b;font-weight:700}.st-at{color:#b7791f;font-weight:700}.st-na{color:#666}.nd{color:#999}'
+    + '.resumo{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:0 0 4px;break-inside:avoid}'
+    + '.cx{border:1px solid #cfcfcf;border-left:4px solid #999;padding:6px 8px}.cx.ok{border-left-color:#0e7c66}.cx.at{border-left-color:#c98a1c}.cx.nc{border-left-color:#c23b3b}'
+    + '.cx .rot{font-size:9px;color:#555;text-transform:uppercase;letter-spacing:.03em}.cx .val{font-size:12.5px;font-weight:700;margin-top:2px}.cx .sub{font-size:9.5px;color:#555;margin-top:2px}'
+    + '.info{margin:4px 0 6px;font-size:11px}'
+    + '.classif{border:2px solid #1a1a1a;border-left-width:6px;padding:7px 10px;margin-top:6px;font-size:12px;break-inside:avoid}.classif.ok{border-color:#0e7c66}.classif.at{border-color:#c98a1c}.classif.nc{border-color:#c23b3b}.classif .lim{font-size:10px;color:#555;margin-top:3px}'
+    + '.fotos{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.foto{break-inside:avoid;page-break-inside:avoid;text-align:center;font-size:9.5px;color:#555}'
+    + '.foto img{width:100%;height:58mm;object-fit:cover;border:1px solid #cfcfcf;border-radius:3px;display:block;margin-bottom:2px}'
+    + '.assin{margin-top:60px;break-inside:avoid;page-break-inside:avoid;display:flex;gap:30px;align-items:flex-end}.assin .campo{flex:1}.assin .linha{border-top:1px solid #1a1a1a;padding-top:4px;font-size:10.5px;text-align:center}.assin .data{width:150px}'
+    + '.rod{margin-top:18px;font-size:9px;color:#777;text-align:center}';
+
+  const numTxt = d.numero ? 'Nº do laudo: '+d.numero : 'Nº do laudo: definido ao salvar (confira no Histórico)';
+  const filtros = ['Fornecedor: <b>'+tx(d.fornecedor)+'</b>', 'NF: <b>'+tx(d.nf)+'</b>', 'Lote: <b>'+tx(d.lote)+'</b>', 'Unidade: <b>'+tx(d.unidade)+'</b>'].join(' &nbsp;·&nbsp; ');
+  const titulo = 'Laudo de Recebimento' + (d.numero ? ' '+d.numero : '') + (vazio(d.fornecedor) ? '' : ' — '+d.fornecedor) + (vazio(d.data) ? '' : ' — '+fData(d.data));
+
+  const html = '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>'+esc(titulo)+'</title><style>'+css+'</style></head><body>'
+    + '<div class="cab"><img src="'+logo+'" alt="Destak Prime"><div class="tt"><h1>Laudo de Recebimento — '+esc(item.toUpperCase())+'</h1>'
+    + '<div class="num">'+esc(numTxt)+'</div><div>Gerado em '+agora+' (horário de Salvador)</div></div></div>'
+    + '<p class="filtros">'+filtros+'</p>'
+    + resumo + secReceb + secTemp + secCk + secQual + secDec + secFotos
+    + '<div class="assin"><div class="campo"><div class="linha">Responsável pelo recebimento (nome e assinatura)</div></div>'
+    + '<div class="campo"><div class="linha">Responsável pela qualidade (nome e assinatura)</div></div>'
+    + '<div class="data"><div class="linha">Data &nbsp;&nbsp;&nbsp;&nbsp;/&nbsp;&nbsp;&nbsp;&nbsp;/</div></div></div>'
+    + '<div class="rod">Destak Prime — Laudo de Recebimento e Controle de Qualidade'+(d.numero ? ' · '+esc(d.numero) : '')+'</div>'
+    + '</body></html>';
+
+  const w = window.open('', '_blank');
+  if(!w){ showToast('O navegador bloqueou a janela do laudo — permita pop-ups para este site','warning'); return; }
+  w.document.open(); w.document.write(html); w.document.close();
+  // Só imprime depois do logo e das fotos carregarem (senão saem em branco no PDF); 10 s no máximo.
+  let impresso = false;
+  const imprimir = () => { if(impresso) return; impresso = true; try{ w.focus(); w.print(); }catch(e){} };
+  const prontas = Array.from(w.document.images).map(img => img.complete ? Promise.resolve() : new Promise(res => { img.onload = img.onerror = res; }));
+  Promise.all(prontas).then(() => setTimeout(imprimir, 300));
+  setTimeout(imprimir, 10000);
+}
+
+function _ck_baixarPdf() {
+  _ck_gerarLaudo(); // mantém a prévia em texto da tela igual ao que vai no PDF
+  _ck_abrirRelatorioLaudo(_ck_dadosRelatorioDoFormulario());
 }
 
 async function _ck_salvar() {
@@ -68172,98 +68363,12 @@ async function _ck_renderHistorico() {
   }
 }
 
-// Reconstrói o texto do laudo a partir de um registro salvo — usa o laudo já
-// gerado no momento do salvamento (obs.laudo) quando existe; para registros
-// antigos sem laudo gerado, remonta a partir dos campos brutos do registro.
-function _ck_montarLaudoDeRegistro(r) {
-  let obsData = {};
-  try { obsData = JSON.parse(r.obs||'{}'); } catch(e) {}
-  // Sempre remontar do zero a partir dos campos brutos do registro — o texto
-  // em obs.laudo pode ter sido salvo com uma versão antiga do laudo (formato
-  // resumido, sem Dados do Recebimento/Checklist/Decisão), então não é usado
-  // diretamente. Como o laudo é sempre gerado automaticamente (nunca editado
-  // manualmente), reconstruir a partir dos campos é sempre equivalente ou mais
-  // completo do que o texto congelado.
-
-  const fmtDate = d => d ? new Date(d+'T12:00:00').toLocaleDateString('pt-BR') : '—';
-  const sep = '─'.repeat(44);
-  const linhasRecebimento = [
-    `Data/Hora  : ${fmtDate(r.data)}${r.hora?' às '+r.hora:''}`,
-    `Fornecedor : ${r.fornecedor||'—'}`,
-    `Nota Fiscal: ${r.nota_fiscal||'—'}`,
-    `Lote       : ${r.lote||'—'}`,
-    `Unidade/CD : ${r.unidade||'—'}`,
-    `Responsável: ${r.responsavel||'—'}`,
-    `Qtd. caixas: ${r.qtd_caixas||'—'}${r.peso_kg?' | Peso total: '+r.peso_kg+' kg':''}`,
-    `Veículo    : ${r.placa||'—'}${r.transportadora?' | Transportadora: '+r.transportadora:''}`,
-    `Fabricação : ${fmtDate(r.data_fabricacao)} | Validade: ${fmtDate(r.data_validade)}`,
-  ];
-  const temps = [
-    ['Temp. Baú', r.temp_bau, '°C'],
-    ['Umidade Baú', r.umid_bau, '%'],
-    ['Temp. Caixas', r.temp_caixas, '°C'],
-    ['Temp. Galpão do Alho', r.temp_galpao, '°C'],
-    ['Umidade Galpão do Alho', r.umid_galpao, '%'],
-  ].filter(([,v])=>v!=null && v!=='');
-  const STATUS_LBL = {ok:'Conforme', nc:'Não Conforme', na:'N/A'};
-  const itens = Array.isArray(r.itens) ? r.itens : [];
-  const linhasChecklist = itens.map(it => `  [${it.crit}] ${it.txt}\n      → ${STATUS_LBL[it.status]||'Não respondido'}${it.obs?' — '+it.obs:''}`);
-
-  const item   = obsData.item_laudo || 'Alho';
-  const forn   = obsData.fornecedor_laudo || r.fornecedor || '—';
-  const pesoAm = obsData.peso_amostra || 50;
-  const alteracoes = Array.isArray(obsData.alteracoes) ? obsData.alteracoes : [];
-  const totalKg  = alteracoes.reduce((s,a)=>s+(a.kg||0),0);
-  const totalPct = typeof obsData.total_pct === 'number' ? obsData.total_pct : (pesoAm>0 ? totalKg/pesoAm*100 : 0);
-  const linhasAlt = alteracoes.length
-    ? alteracoes.map(a=>`  • ${a.tipo}: ${(a.kg||0).toFixed(1)} kg (${(a.pct||0).toFixed(1)}%)${a.obs?' — '+a.obs:''}`).join('\n')
-    : '  Nenhuma alteração registrada.';
-  // Usa os limites CONGELADOS no momento em que este laudo foi emitido — não os
-  // limites padrão atuais. Registros antigos sem o campo caem no default 5/10,
-  // que era o comportamento fixo antes desses limites virarem configuráveis.
-  const limAprov = typeof obsData.limite_aprovado === 'number' ? obsData.limite_aprovado : 5;
-  const limAtenc = typeof obsData.limite_atencao  === 'number' ? obsData.limite_atencao  : 10;
-  let classif, classifTexto;
-  if(totalPct<=limAprov) { classif='APROVADO'; classifTexto='dentro do padrão de qualidade'; }
-  else if(totalPct<=limAtenc) { classif='ATENÇÃO — APROVADO COM RESSALVA'; classifTexto='com alterações que requerem atenção'; }
-  else { classif='BLOQUEADO — SEGREGAR/REJEITAR'; classifTexto='com alto índice de alterações'; }
-  const obsExtra = obsData.obs_extra || '';
-
-  const DECISAO_LBL = {aprovado:'Aprovado', aprovado_ressalva:'Aprovado com ressalva', segregado:'Segregado', rejeitado:'Reprovado'};
-  const decisaoTxt = DECISAO_LBL[r.decisao] || r.decisao || 'Não definida';
-
-  const blocos = [
-    `LAUDO DE RECEBIMENTO — ${item.toUpperCase()}`,
-    `Nº do Laudo: CKA-${String(r.id).padStart(6,'0')}`,
-    sep,
-    'DADOS DO RECEBIMENTO',
-    linhasRecebimento.join('\n'),
-    temps.length ? '\nCONDIÇÕES DE TEMPERATURA/UMIDADE\n'+temps.map(([l,v,u])=>`  ${l}: ${v}${u}`).join('\n') : '',
-    sep,
-    'CHECKLIST DE INSPEÇÃO',
-    linhasChecklist.length ? linhasChecklist.join('\n') : '  Sem itens registrados.',
-    sep,
-    `AMOSTRAGEM — ${item.toUpperCase()}\nFornecedor : ${forn}\nData       : ${fmtDate(r.data)}\nAmostra    : ${pesoAm} kg\n\nALTERAÇÕES ENCONTRADAS:\n${linhasAlt}`,
-    sep,
-    `Total de alterações : ${totalKg.toFixed(1)} kg / ${totalPct.toFixed(1)}% da amostra\n\nCLASSIFICAÇÃO : ${classif}\nA carga apresenta-se ${classifTexto}.${obsExtra?'\n\nObservação adicional:\n  '+obsExtra:''}`,
-    sep,
-    `DECISÃO DO LOTE : ${decisaoTxt}\nResponsável pela decisão: ${r.ass_recebimento||'—'}${r.ass_qualidade?' | Assinatura/matrícula: '+r.ass_qualidade:''}`,
-  ].filter(Boolean);
-
-  return blocos.join('\n');
-}
-
 function _ck_baixarLaudoHistorico(idx) {
   const r = _ck_historicoRows[idx];
   if(!r) { showToast('Registro não encontrado.','warning'); return; }
-  const laudo = _ck_montarLaudoDeRegistro(r);
-  _ck_switchTab('qualidade');
-  const prev = document.getElementById('ck-laudoText');
-  if(prev) prev.textContent = laudo;
-  // Fotos salvas com esse laudo (já têm url pública, sem file/previewUrl local)
-  _ck_fotos = Array.isArray(r.fotos) ? r.fotos.map(f => ({ nome_arquivo: f.nome_arquivo, url: f.url })) : [];
-  _ck_renderGaleriaLaudo();
-  _ck_baixarPdf();
+  // Monta o PDF direto do registro salvo — antes copiava o laudo e as fotos do registro para o
+  // formulário aberto (apagando as fotos de um checklist que estivesse em preenchimento).
+  _ck_abrirRelatorioLaudo(_ck_dadosRelatorioDoRegistro(r));
 }
 
 async function _ck_renderDashboard() {
