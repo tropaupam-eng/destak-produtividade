@@ -10618,7 +10618,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.435';
+const APP_VERSION = '4.89.436';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -35786,6 +35786,14 @@ function _motivoEhDesistenciaCliente(nome){
 function _ocorrPenalizaInFull(o){
   return !!(o && o.pedido && o.status!=='resolvida' && !_motivoEhDesistenciaCliente(o.motivo_nome));
 }
+// PROVISÓRIO — pedido do usuário em 2026-12-14. Desde o início de dezembro o envio de itens do ERP traz itens a mais, que o envio
+// seguinte retira (CD: ~10% dos pedidos com item "removido" em setembro, 79% em dezembro, com o nº de itens ativos igual). Isso virava
+// corte e derrubava o In Full. Item REMOVIDO a partir de 01/12 não penaliza; redução de quantidade e ocorrência continuam penalizando.
+// Quando o envio do ERP for corrigido, fechar a janela (data final) ou apagar esta função.
+const _ITEM_REMOVIDO_IGNORAR_DESDE = '2026-12-01T03:00'; // 01/12 00:00 em Salvador (atualizado_em vem em UTC)
+function _itemRemovidoSemPenalidade(r){
+  return !!r && r.status==='removido' && String(r.atualizado_em||'') >= _ITEM_REMOVIDO_IGNORAR_DESDE;
+}
 function _pedidosComCorteOuTrocaPosRo(cortesRows){
   const set = new Set();
   (cortesRows||[]).forEach(r=>{
@@ -35793,7 +35801,7 @@ function _pedidosComCorteOuTrocaPosRo(cortesRows){
     if(r.atualizado_em < r.entrou_ro_em) return; // mudança foi ANTES de entrar em RO -> não penaliza
     { const _ao = _pnAsOf(); if(_ao && String(r.atualizado_em).slice(0,10) > _ao) return; } // deck semanal: corte feito depois da semana escolhida ainda não existia
     const corte = r.status==='ativo' && Number(r.quantidade_atual) < Number(r.quantidade_original);
-    const removidoTotal = r.status==='removido';
+    const removidoTotal = r.status==='removido' && !_itemRemovidoSemPenalidade(r);
     if(corte || removidoTotal) set.add(String(r.pedido));
   });
   return set;
@@ -45169,7 +45177,7 @@ async function carregarPainelRegistroCortes(){
       const inf = info[x.ped] || {}, b = bd[x.ped] || {};
       const cortados = (itens[x.ped]||[]).filter(i=>{
         if(!inf.entrou_ro_em || !i.atualizado_em || i.atualizado_em < inf.entrou_ro_em) return false;
-        return i.status==='removido' || (i.status==='ativo' && Number(i.quantidade_atual) < Number(i.quantidade_original));
+        return (i.status==='removido' && !_itemRemovidoSemPenalidade(i)) || (i.status==='ativo' && Number(i.quantidade_atual) < Number(i.quantidade_original));
       });
       const txt = cortados.slice(0,3).map(i=>{
         const nm = escapeHtml(((i.descricao||i.mercadoria||'item')+'').slice(0,60));
@@ -45317,7 +45325,7 @@ async function _calcCausasInFull(mes, undSel){
     (d.cortesRows||[]).forEach(r=>{
       if(!r.pedido || !r.entrou_ro_em || !r.atualizado_em || r.atualizado_em < r.entrou_ro_em) return;
       const parcial = r.status==='ativo' && Number(r.quantidade_atual) < Number(r.quantidade_original);
-      const removido = r.status==='removido';
+      const removido = r.status==='removido' && !_itemRemovidoSemPenalidade(r);
       if(!parcial && !removido) return;
       const k = corteInfo[String(r.pedido)] = corteInfo[String(r.pedido)] || { parcial:false, removido:false };
       if(parcial) k.parcial = true; if(removido) k.removido = true;
