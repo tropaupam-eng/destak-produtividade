@@ -21,6 +21,11 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-14, Gabriel: Absenteísmo: novo status "Suspensão" no quadro Lançar status — v4.89.435
+Onde: `index.html`. Chip "Suspensão" no quadro `modal-abs-status` (vale para Abs. Expedição, Abs. Recebimento/Armaz. e Distribuição, que usam o mesmo quadro); `_absStatusCor.suspensao` (cor laranja, rótulo, ícone) para lista/calendário/quadro semanal; `selecionarStatusMs` esconde "Presente" com Suspensão; o lançamento em massa de presença não sobrescreve suspensão; quem está suspenso hoje não volta à lista de "sem lançamento"; selo "Suspenso" no nome na tela do Armazém; cor/ícone na tabela de Distribuição. Grava `absenteismo.status = 'suspensao'`, um dia por lançamento (mesmo caminho de Falta/Folga).
+Como desfazer: `git revert` do commit desta entrada (lançamentos já gravados com status suspensao ficam no banco, sem cor/rótulo).
+Pendente/risco: Suspensão NÃO entra na taxa de absenteísmo (nem no numerador nem no denominador), como Folga e Férias; a taxa continua (faltas + atestados) ÷ (presentes + faltas + atestados). Se o banco tiver regra que restrinja os valores de `status`, o primeiro lançamento dará erro; nesse caso é preciso liberar o valor no Supabase. Lançamento de suspensão com vários dias ainda é um dia por vez.
+
 ## v4.89.429 — Cortes/Trocas ERP: lista filtrada, detalhes do pedido e rota certa
 - Aba Cortes/Trocas ERP: a lista agora segue o mês e a rota do topo (antes mostrava os 500 mais recentes de qualquer mês/rota). Uma linha por pedido, só com alteração depois de entrar em RO — mesma regra do resumo. Os botões (Todos/Cortes/Removidos/Adicionados/Restaurados) e o selo da aba batem com os cards.
 - Clicar no pedido abre os detalhes: situação no ERP, entrada em RO, carga, rota, valor, data do pedido, motivo do corte (se registrado) e os itens alterados com quantidade antes → depois.
