@@ -10618,7 +10618,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.436';
+const APP_VERSION = '4.89.437';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -39043,6 +39043,21 @@ function _pnDataLimiteSemana(mes){
   const d = sf.fim;
   return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 }
+// Deck semanal (pedido do usuário, 14/12: "só até a segunda semana"): quantas semanas do mês aparecem (a escolhida e as anteriores); fora dele, todas.
+function _pnQtdSemanasDeck(total){
+  const c = window._pnCorteSemana; if(!c || c.idx == null) return total;
+  const i = Number(c.idx); return i >= 4 ? total : Math.min(total, i+1);
+}
+// true = data posterior ao sábado da semana escolhida no deck semanal (não entra nos números)
+function _pnAposCorte(mes, dataISO){
+  const lim = _pnDataLimiteSemana(mes);
+  return !!lim && lim.slice(0,7) === mes && String(dataISO||'').slice(0,10) > lim;
+}
+// Último dia mostrado no cabeçalho "01/MM A DD/MM" do slide
+function _pnUltimoDiaDeck(mes, ultimoDia){
+  const lim = _pnDataLimiteSemana(mes);
+  return (lim && lim.slice(0,7) === mes) ? Number(lim.slice(8,10)) : ultimoDia;
+}
 function _pnPeriodoCorte(mes){
   const lim = _pnDataLimiteSemana(mes); if(!lim || lim.slice(0,7) !== mes) return null;
   const real = _pnHojeReal();
@@ -41390,7 +41405,7 @@ function renderRelatorioAbsenteismo({titulo, indicador, area, mesAtual, stats, s
   const [ano, mes] = mesAtual.split('-').map(Number);
   const ultimoDia = new Date(ano, mes, 0).getDate();
   const fmtBR = d => String(d).padStart(2,'0');
-  const periodoTxt = `${fmtBR(1)}/${fmtBR(mes)} A ${fmtBR(ultimoDia)}/${fmtBR(mes)}`;
+  const periodoTxt = `${fmtBR(1)}/${fmtBR(mes)} A ${fmtBR(_pnUltimoDiaDeck(mesAtual, ultimoDia))}/${fmtBR(mes)}`;
   const metaNum = meta != null ? meta : 2; // meta mensal padrão do sistema (ou meta configurável do módulo oficial, quando informada)
 
   const semanasView = semanasPrecalc.map(s => ({
@@ -41440,7 +41455,7 @@ function renderRelatorioAbsenteismo({titulo, indicador, area, mesAtual, stats, s
   // o que de fato deve variar. Pedido do usuário, 2026-10-13.
   const dentroDaMetaMes = stats.percentualNum <= metaNum;
 
-  const barras = semanasView.map((sem,idx)=>{
+  const barras = semanasView.slice(0, _pnQtdSemanasDeck(semanasView.length)).map((sem,idx)=>{
     if(sem.futura) return '';   // o índice (idx) continua o da lista completa, então clique/seleção não mudam
     const pct = sem.pct;
     const alturaPct = Math.min(100, (pct/eixoMax)*100);
@@ -43706,9 +43721,9 @@ async function _carregClassificarMes(mes, undSel, rireSel){
   const agendCargas = new Set(agendamentos.filter(a=>a.carga).map(a=>String(a.carga)));
   const agendPorCarga = new Map();   // carga vinculada -> dia agendado no calendário
   agendamentos.forEach(a=>{ if(a.carga && !agendPorCarga.has(String(a.carga))) agendPorCarga.set(String(a.carga), a.data); });
-  // Regra do usuario (23/11/2026): se a rota SAIU NO PRAZO, com certeza foi carregada no prazo. Vale para (a) "Saiu no prazo" marcado no Calendario de Saidas
-  // (motivo saiu_data_correta) e (b) data de saida da carga ate o dia agendado (mesmo criterio da Liberacao no Prazo). Evita o Carregamento ficar "fora" so porque as etapas foram registradas depois.
-  const saiuNoPrazoMarcado = new Set(agendamentos.filter(a=>a.carga && a.motivo_atraso==='saiu_data_correta').map(a=>String(a.carga)));
+  // Regra do usuário (14/12): carregamento no prazo = carregamento FINALIZADO até o dia do calendário. A saída / liberação do carro NÃO conta
+  // (substitui a regra de 23/11, "se a rota saiu no prazo, foi carregada no prazo").
+  const hojeJ = hojeDataBRT(), fechada = !!_pnAsOf();   // deck de semana já fechada: "hoje" = sábado dela
   const ehAgendada = d => agendKeys.has(chave(d.rota)+'|'+(d.data_saida||'')) || (d.carga && agendCargas.has(String(d.carga)));
   // Carregamento FINALIZADO = o conferente concluiu o carregamento (100% conferido): a carga avança para "aguardando NF" e o sistema
   // carimba a data (ts_aguardando_nf; se faltar, a etapa seguinte). Prazo = o dia agendado no Calendário de Saídas (que não muda).
@@ -43716,14 +43731,14 @@ async function _carregClassificarMes(mes, undSel, rireSel){
     const fimTs = d.ts_aguardando_nf || d.ts_aguardando_manifesto || d.ts_pronto_viagem || null;
     let finalizado = d.fim_carregamento_manual || (fimTs ? dataLocalBRT(fimTs) : null);   // correção manual do dia (sem mexer nos carimbos) tem prioridade   // BRT evita "fora" fantasma perto da virada do dia
     const prevista = ehAgendada(d) ? (agendPorCarga.get(String(d.carga)) || d.data_saida) : null;   // dia agendado no Calendário de Saídas (só das programadas)
-    // saiu no prazo (marcado, ou data de saída até o dia agendado) => carregamento no prazo: se o registro da etapa ficou depois do dia agendado, vale o dia agendado
-    const saiuEm = d.data_saida || null;   // mesmo criterio da Liberacao no Prazo: data de saida da carga <= dia agendado
-    if(prevista && (saiuNoPrazoMarcado.has(String(d.carga)) || (saiuEm && saiuEm <= prevista)) && (!finalizado || finalizado > prevista)) finalizado = prevista;
+    // deck de semana fechada: o que foi finalizado depois do sábado dela ainda não estava carregado
+    const depoisDoCorte = fechada && !!finalizado && finalizado > hojeJ;
+    if(depoisDoCorte) finalizado = null;
     // dia do calendário = dia em que o carregamento foi finalizado; se foi em outro mês, cai no dia agendado / data de saída
     const dataRef = (finalizado && finalizado.slice(0,7) === mes) ? finalizado : (prevista || d.data_saida);
     const tipo = !prevista ? 'extra' : ((finalizado && finalizado <= prevista) ? 'ok' : 'fora');   // programada: verde se finalizou até o dia agendado, vermelho se depois
-    return { carga:d.carga, rota:(d.rota||'').trim().toUpperCase(), data:d.data_saida, dataRef, finalizado, prevista, tipo };
-  }).filter(c=>!(c.tipo === 'extra' && c.finalizado && c.finalizado.slice(0,7) !== mes));   // extra carregada em outro mês pertence àquele mês
+    return { carga:d.carga, rota:(d.rota||'').trim().toUpperCase(), data:d.data_saida, dataRef, finalizado, prevista, tipo, depoisDoCorte };
+  }).filter(c=>!c.depoisDoCorte && !(c.tipo === 'extra' && c.finalizado && c.finalizado.slice(0,7) !== mes));   // extra carregada em outro mês pertence àquele mês
   const previstas = agendamentos.filter(a=>{
     if(!(a.rota||'').trim() || !a.data) return false;
     if(cargasUnidade && a.carga && !cargasUnidade.passa(String(a.carga))) return false;
@@ -43732,7 +43747,6 @@ async function _carregClassificarMes(mes, undSel, rireSel){
   // Rota do Calendário de Saídas cujo dia JÁ PASSOU e que não tem carregamento finalizado (nem carga vinculada, nem carga da mesma rota/dia
   // na lista acima) = FORA DO PRAZO (vermelho), mesmo critério da Liberação (passou da data sem saída). Não conta como "carregada"/expedida.
   // O dia de hoje não é julgado; no deck de semana já fechada ("hoje" = sábado) o próprio sábado já passou.
-  const hojeJ = hojeDataBRT(), fechada = !!_pnAsOf();
   const agCarg = cargas.filter(c=>c.tipo !== 'extra');
   const vincOk = new Set(agCarg.map(c=>String(c.carga))), chaveOk = new Set(agCarg.map(c=>chave(c.rota)+'|'+c.data));
   const pendentesFora = previstas.filter(a=>
@@ -43902,7 +43916,7 @@ async function _pnHtmlCarregamentoCalendario(mes, und, ctx){
 // Carregamento no Prazo (cálculo do sistema) — quadro por semana: previstas, expedidas, no prazo, fora, extras e %.
 function _renderCarregPrazoSemanal({ mesRef, eyebrow, metaPct, semanas, notaRetro }){
   const [anoRef, numMesRef] = mesRef.split('-').map(Number);
-  const periodoTxt = `01/${String(numMesRef).padStart(2,'0')} A ${String(new Date(anoRef,numMesRef,0).getDate()).padStart(2,'0')}/${String(numMesRef).padStart(2,'0')}`;
+  const periodoTxt = `01/${String(numMesRef).padStart(2,'0')} A ${String(_pnUltimoDiaDeck(mesRef, new Date(anoRef,numMesRef,0).getDate())).padStart(2,'0')}/${String(numMesRef).padStart(2,'0')}`;
   const T = semanas.reduce((a,w)=>({ previstas:a.previstas+w.previstas, expedidas:a.expedidas+w.expedidas, noPrazo:a.noPrazo+w.noPrazo, fora:a.fora+w.fora, extras:a.extras+w.extras, pend:a.pend+(w.pend||0) }), {previstas:0, expedidas:0, noPrazo:0, fora:0, extras:0, pend:0});
   const fmt = (n, d) => d > 0 ? (n/d*100).toFixed(1).replace('.',',')+'%' : '—';
   const agend = T.noPrazo + T.fora;                       // rotas agendadas julgadas = base do prazo (inclui as vencidas sem carregamento)
@@ -43989,8 +44003,12 @@ function _renderCarregPrazoSemanal({ mesRef, eyebrow, metaPct, semanas, notaRetr
           <span><span style="display:inline-block;width:10px;height:10px;background:#f59e0b;border-radius:2px"></span> Sem carregar (dia passou)</span>
           <span><span style="display:inline-block;width:10px;height:10px;background:#60a5fa;border-radius:2px"></span> Extra</span>
         </div>
-        <div style="margin-top:12px;font-size:.78rem;line-height:1.5;color:var(--text-muted)">
-          <b>Previstas</b> = rotas do Calendário de Saídas com data na semana. <b>Carregadas</b> = cargas com carregamento finalizado na semana. <b>No prazo / Fora / Sem carregar</b> = só as rotas agendadas: carregamento finalizado (conferente concluiu) até o dia agendado no Calendário de Saídas é no prazo; depois é fora; rota agendada cujo dia já passou sem carregamento finalizado fica em <b>sem carregar</b> (não entra em carregadas, mas conta como fora do prazo na % e na base). Carregadas = no prazo + fora + extras. <b>Extras</b> = saíram sem agendamento: não têm prazo, mas somam com as cargas no prazo no número principal. <b>% no prazo</b> = só as agendadas; <b>% no prazo + extras</b> = (no prazo + extras) ÷ (carregadas + rotas vencidas sem carregamento). Semanas de domingo a sábado, até a semana de hoje.${notaRetro ? '<div style="margin-top:8px">'+notaRetro+'</div>' : ''}
+        <div style="margin-top:12px;font-size:.78rem;line-height:1.6;color:var(--text-muted)">
+          <div>Previstas: rotas do Calendário de Saídas com data na semana. Carregadas: cargas com carregamento finalizado na semana.</div>
+          <div>No prazo: carregamento finalizado até o dia do calendário (a saída do carro não conta). Fora: finalizado depois.</div>
+          <div>Sem carregar: o dia passou sem carregamento finalizado (conta como fora). Extras: cargas sem agendamento.</div>
+          <div>% no prazo + extras = (no prazo + extras) ÷ (carregadas + sem carregar). Semanas de domingo a sábado.</div>
+          ${notaRetro ? '<div style="margin-top:8px">'+notaRetro+'</div>' : ''}
         </div>
       </div>`}
 
@@ -44409,7 +44427,7 @@ function renderRelatorioPedidosRotas({mesAtual, mesAnterior, ateDia, corteIdx, d
     '</div>';
 
   const maxPed = Math.max(...semData.map(s=>s.ped),1);
-  const cardsPedidos = semData.map((s,i)=>{
+  const cardsPedidos = semData.slice(0, _pnQtdSemanasDeck(semData.length)).map((s,i)=>{
     if(corteIdx != null && i > corteIdx) return `<div style="flex:1;min-width:0;background:var(--border);border:1px solid var(--border);border-radius:10px;padding:16px 10px;text-align:center;opacity:.5"><div style="font-size:.74rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:8px">S${i+1}</div><div style="font-size:1.79rem;font-weight:700;color:var(--text-muted);line-height:1">—</div><div style="font-size:.76rem;color:var(--text-muted);margin-top:4px">sem dados</div></div>`;
     const destaque = s.ped===maxPed && s.ped>0;
     return `<div style="flex:1;min-width:0;background:${destaque?'#E8000D':'var(--bg-card2)'};border:1px solid ${destaque?'#E8000D':'var(--border)'};border-radius:10px;padding:16px 10px;text-align:center">
@@ -44475,12 +44493,12 @@ function renderRelatorioPedidosRotas({mesAtual, mesAnterior, ateDia, corteIdx, d
 
   const maxOtifPct = Math.max(...semOtif.map(s=>s.t>0?Math.round(s.ok/s.t*100):-1), 0);
   // No Prazo (On Time) e Completo (In Full) de cada semana — mesma base de pedidos do OTIF da semana (s.t); pedido do usuário, 09/11
-  const cardsOtMini = campo => semOtif.map((s,i)=>{
+  const cardsOtMini = campo => semOtif.slice(0, _pnQtdSemanasDeck(semOtif.length)).map((s,i)=>{
     if(!(s.t>0)) return `<div style="flex:1;min-width:0;background:var(--border);border:1px solid var(--border);border-radius:10px;padding:12px 14px;text-align:center;opacity:.5"><div style="font-size:.7rem;font-weight:700;color:var(--text-muted)">S${i+1}</div><div style="font-size:1.2rem;font-weight:700;color:var(--text-muted)">—</div><div style="font-size:.7rem;color:var(--text-muted)">sem dados</div></div>`;
     const n = Number(s[campo])||0, pct = Math.round(n/s.t*100);
     return `<div style="flex:1;min-width:0;background:var(--bg-card);border:1px solid var(--border);border-radius:10px;padding:12px 14px;text-align:center"><div style="font-size:.7rem;font-weight:700;letter-spacing:.5px;color:var(--text-muted)">S${i+1}</div><div style="font-size:1.4rem;font-weight:700;line-height:1.2;color:${pct>=95?'var(--text-primary)':pct>=80?'var(--text-secondary)':'#ef4444'}">${pct}%</div><div style="font-size:.7rem;color:var(--text-muted)">${n} de ${s.t} pedidos</div></div>`;
   }).join('');
-  const cardsOtif = semOtif.map((s,i)=>{
+  const cardsOtif = semOtif.slice(0, _pnQtdSemanasDeck(semOtif.length)).map((s,i)=>{
     const pct = s.t>0 ? Math.round(s.ok/s.t*100) : null;
     if(pct===null){
       return `<div style="flex:1;min-width:0;background:var(--border);border:1px solid var(--border);border-radius:10px;padding:16px 14px;text-align:center;opacity:.5">
@@ -44632,7 +44650,7 @@ function _renderGraficosPorRotaSemana(rotaCalc, rotaSemana, rotaSemanaAnt, otifR
       const atual = (rotaSemana?.[r]||[]).map((s,i)=>(_ci != null && i > _ci) ? null : s.ped);
       const ant   = (rotaSemanaAnt?.[r]||[]).map(s=>s.ped);
       window._cRotaSemanaCharts[idPed] = new Chart(ctxPed,{ type:'line',
-        data:{ labels:['S1','S2','S3','S4','S5'], datasets:[
+        data:{ labels:['S1','S2','S3','S4','S5'].slice(0, _pnQtdSemanasDeck(5)), datasets:[
           { label:'Este mês', data:atual, borderColor:'#E8000D', backgroundColor:'#E8000D', tension:.3, borderWidth:2.5, pointRadius:2.5 },
           { label:'Mês passado', data:ant, borderColor:'#94a3b8', backgroundColor:'#94a3b8', borderDash:[5,4], tension:.3, borderWidth:1.8, pointRadius:2 }
         ]}, options:_opcoesLinhaRotaSemana(false) });
@@ -44647,7 +44665,7 @@ function _renderGraficosPorRotaSemana(rotaCalc, rotaSemana, rotaSemanaAnt, otifR
       const atual = (otifRotaSemana?.[r]||[]).map(_pct);
       const ant   = (otifRotaSemanaAnt?.[r]||[]).map(_pct);
       window._cRotaSemanaCharts[idOtif] = new Chart(ctxOtif,{ type:'line',
-        data:{ labels:['S1','S2','S3','S4','S5'], datasets:[
+        data:{ labels:['S1','S2','S3','S4','S5'].slice(0, _pnQtdSemanasDeck(5)), datasets:[
           { label:'Este mês', data:atual, borderColor:'#E8000D', backgroundColor:'#E8000D', tension:.3, borderWidth:2.5, pointRadius:2.5, spanGaps:true },
           { label:'Mês passado', data:ant, borderColor:'#94a3b8', backgroundColor:'#94a3b8', borderDash:[5,4], tension:.3, borderWidth:1.8, pointRadius:2, spanGaps:true }
         ]}, options:_opcoesLinhaRotaSemana(true) });
@@ -46269,6 +46287,7 @@ async function _calcularAbsenteismoDistribuicao(mes, filtros={}){
   // Agrupar por funcionário (normaliza nomes salvos em maiúsculas para o nome natural do cadastro)
   const porFunc = {};
   filtrados.forEach(d=>{
+    if(_pnAposCorte(String(d.data||'').slice(0,7), d.data)) return;
     const nomeKey = nomeNaturalMap[(d.nome||'').trim().toUpperCase()] || (d.nome||'').trim();
     if(!porFunc[nomeKey]) porFunc[nomeKey] = {funcao:d.funcao, dias:{}};
     porFunc[nomeKey].dias[d.data] = d.status;
@@ -51852,14 +51871,14 @@ async function _calcularAbsenteismoArmazem(mes, filtros={}){
   const lancMap = {};
   (lancamentos||[]).forEach(d=>{
     const nomeUp = (d.nome||'').trim().toUpperCase();
-    if(!nomesSet.has(nomeUp)) return;
+    if(!nomesSet.has(nomeUp) || _pnAposCorte(mesRef, d.data)) return;
     if(!lancMap[nomeUp]) lancMap[nomeUp] = {};
     lancMap[nomeUp][d.data] = d.status;
   });
 
   // Mesclar abastecimento como "presente" (fonte: abastecimento) quando não há registro
   (abastRows||[]).forEach(r=>{
-    if(!r.data_saida||!r.conferente_nome) return;
+    if(!r.data_saida||!r.conferente_nome||_pnAposCorte(mesRef, r.data_saida)) return;
     const nomeUp = (r.conferente_nome||'').trim().toUpperCase();
     if(!nomesSet.has(nomeUp)) return;
     if(!lancMap[nomeUp]) lancMap[nomeUp] = {};
@@ -65729,12 +65748,12 @@ async function renderCustoArmazem(prefixo){
       undSel = selUnd?.value || '';
     }
 
-    let dados = despesas.filter(d=>(d.data_referencia||'').startsWith(mesSel));
+    let dados = despesas.filter(d=>(d.data_referencia||'').startsWith(mesSel) && !_pnAposCorte(mesSel, d.data_referencia));
     if(undSel) dados = dados.filter(d=>d.unidade===undSel);
 
     // Acumulado do ano (sempre o ano inteiro do mês filtrado, na unidade filtrada): é o número grande do cartão.
     const anoSel = mesSel.slice(0,4);
-    let dadosAno = despesas.filter(d=>(d.data_referencia||'').startsWith(anoSel));
+    let dadosAno = despesas.filter(d=>(d.data_referencia||'').startsWith(anoSel) && !(_pnDataLimiteSemana(mesSel) && d.data_referencia > _pnDataLimiteSemana(mesSel)));
     if(undSel) dadosAno = dadosAno.filter(d=>d.unidade===undSel);
     const somaAno = dadosAno.reduce((a,d)=>a+Number(d.valor||0),0);
 
@@ -65783,7 +65802,7 @@ async function renderCustoArmazem(prefixo){
     const mediaSemanal = somaTotalMes / semanasComDado;
     const eixoMax = Math.max(mediaSemanal * 1.5, ...bSemana, 1) * 1.15;
     const alturaMedia = Math.min(100, (mediaSemanal/eixoMax)*100);
-    const barras = bSemana.map((v,i)=>{
+    const barras = bSemana.slice(0, _pnQtdSemanasDeck(bSemana.length)).map((v,i)=>{
       const alturaPct = Math.min(100, (v/eixoMax)*100);
       const acimaMedia = v > mediaSemanal;
       const alturaBase = Math.max(alturaPct, v>0?1.5:0);
@@ -65820,7 +65839,7 @@ async function renderCustoArmazem(prefixo){
     const linkMesInteiro = semIdx != null ? `<span onclick="_toggleSemanaArmazem('custo','${p}',${semIdx})" style="font-size:.76rem;font-weight:700;color:var(--text-muted);cursor:pointer;text-decoration:underline;margin-left:14px">✕ ver mês inteiro</span>` : '';
     const [anoP, mesP] = mesSel.split('-').map(Number);
     const ultimoDiaP = new Date(anoP, mesP, 0).getDate();
-    const periodoTxt = `01/${String(mesP).padStart(2,'0')} A ${String(ultimoDiaP).padStart(2,'0')}/${String(mesP).padStart(2,'0')}`;
+    const periodoTxt = `01/${String(mesP).padStart(2,'0')} A ${String(_pnUltimoDiaDeck(mesSel, ultimoDiaP)).padStart(2,'0')}/${String(mesP).padStart(2,'0')}`;
 
     container.innerHTML = `
       <div class="abs-report" data-sem-fundo="1" style="background:transparent;border-radius:16px;padding:44px 40px;color:var(--text-primary);font-family:'Segoe UI',system-ui,Arial,sans-serif;position:relative">
@@ -66303,12 +66322,12 @@ async function renderReceitaArmazem(prefixo){
       undSel = selUnd?.value || '';
     }
 
-    let dados = receitas.filter(d=>(d.data_referencia||'').startsWith(mesSel));
+    let dados = receitas.filter(d=>(d.data_referencia||'').startsWith(mesSel) && !_pnAposCorte(mesSel, d.data_referencia));
     if(undSel) dados = dados.filter(d=>d.unidade===undSel);
 
     // Acumulado do ano — mesma unidade filtrada, mas sem restringir ao mês.
     const anoSel = mesSel.slice(0,4);
-    let dadosAno = receitas.filter(d=>(d.data_referencia||'').startsWith(anoSel));
+    let dadosAno = receitas.filter(d=>(d.data_referencia||'').startsWith(anoSel) && !(_pnDataLimiteSemana(mesSel) && d.data_referencia > _pnDataLimiteSemana(mesSel)));
     if(undSel) dadosAno = dadosAno.filter(d=>d.unidade===undSel);
     const somaAno = dadosAno.reduce((a,d)=>a+Number(d.valor||0),0);
 
@@ -66344,7 +66363,7 @@ async function renderReceitaArmazem(prefixo){
     const mediaSemanal = somaTotalMes / semanasComDado;
     const eixoMax = Math.max(mediaSemanal * 1.5, ...bSemana, 1) * 1.15;
     const alturaMedia = Math.min(100, (mediaSemanal/eixoMax)*100);
-    const barras = bSemana.map((v,i)=>{
+    const barras = bSemana.slice(0, _pnQtdSemanasDeck(bSemana.length)).map((v,i)=>{
       const alturaPct = Math.min(100, (v/eixoMax)*100);
       const acimaMedia = v > mediaSemanal;
       const alturaBase = Math.max(alturaPct, v>0?1.5:0);
@@ -66380,7 +66399,7 @@ async function renderReceitaArmazem(prefixo){
     const linkMesInteiro = semIdx != null ? `<span onclick="_toggleSemanaArmazem('receita','${p}',${semIdx})" style="font-size:.76rem;font-weight:700;color:var(--text-muted);cursor:pointer;text-decoration:underline;margin-left:14px">✕ ver mês inteiro</span>` : '';
     const [anoP, mesP] = mesSel.split('-').map(Number);
     const ultimoDiaP = new Date(anoP, mesP, 0).getDate();
-    const periodoTxt = `01/${String(mesP).padStart(2,'0')} A ${String(ultimoDiaP).padStart(2,'0')}/${String(mesP).padStart(2,'0')}`;
+    const periodoTxt = `01/${String(mesP).padStart(2,'0')} A ${String(_pnUltimoDiaDeck(mesSel, ultimoDiaP)).padStart(2,'0')}/${String(mesP).padStart(2,'0')}`;
 
     container.innerHTML = `
       <div class="abs-report" data-sem-fundo="1" style="background:transparent;border-radius:16px;padding:44px 40px;color:var(--text-primary);font-family:'Segoe UI',system-ui,Arial,sans-serif;position:relative">
