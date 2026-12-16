@@ -21,6 +21,13 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## v4.89.441 — CME: confirmação "mercadoria encontrada?" (M03) e aviso de relógio mais confiável
+- M03 Falta de mercadoria, passo 4 ("A mercadoria foi encontrada?"): botões "Sim, encontrada" / "Não encontrada" no fluxo de consulta. Sem tempo e sem travar o chamado; mostra quem confirmou e a hora. Fica em `cme_acionamentos` (setor 'motorista', resposta em `retorno_obs.conf`, retorno gravado na hora). Config em `_CME_CONFIRMAR`.
+- Aviso "relógio do computador adiantado/atrasado" (CME): agora mede 3 vezes e só avisa se as 3 concordarem e a diferença passar de 5 min. Antes, uma única medida ruim gerava o aviso (visto com 30 min, sendo o real ~1 min 45 s). A correção dos horários usa a medida mais rápida, ou a mediana se discordarem.
+Como desfazer: `git revert` do commit v4.89.441.
+Pendente/risco: ao montar o painel de tempos por setor, excluir o setor 'motorista' (as confirmações têm duração zero e puxariam a mediana). Duas pessoas tocando "Solicitei" no mesmo setor ao mesmo tempo ainda podem criar dois pedidos (sem bloqueio).
+
+
 ## v4.89.440 — CME: registro de tempo de retorno dos setores e novo fluxo M03
 - Chamado do CME (Distribuição › CME): o fluxo do motivo aparece completo, só para consulta. Passos sem botão; o chamado não avança mais etapa por etapa.
 - Em laranja ficam os passos em que a CME pede algo a um setor e espera o retorno. Botão "Solicitei" grava a hora do pedido (hora do servidor); a CME digita a hora do retorno à CME e salva. Quadro fica verde quando salvo. Trechos medidos por motivo em `_CME_MEDIR` (M10 e M08 sem tempo; M03: Armazém+CFTV e Comercial/refaturamento).
