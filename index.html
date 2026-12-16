@@ -21360,15 +21360,28 @@ const _cmeEtapaTipo = () => _cmeMigOk();
 _CME.relogioOff = 0; _CME.relogioOk = false;   // relogioOff = servidor - PC, em ms
 const _cmeNow = () => Date.now() + (_CME.relogioOff || 0);
 async function _cmeCalibrarRelogio(){
+  // 3 medidas em sequência: vale a de menor tempo de ida e volta (a mais precisa). O aviso só aparece se as 3 concordarem,
+  // para uma consulta lenta ou mal lida não gerar um aviso falso (v4.89.441).
   try{
-    const t0 = Date.now();
-    const r = await fetch(SUPA_URL + '/rest/v1/cme_setores?select=setor&limit=1', { headers:{ apikey:SUPA_KEY } });
-    const d = r.headers.get('Date'), t1 = Date.now();
-    if(d && !isNaN(new Date(d).getTime())){ _CME.relogioOff = new Date(d).getTime() + 500 - (t0 + t1) / 2; _CME.relogioOk = true; }   // +500 ms: o cabeçalho Date vem sem frações de segundo
+    const am = [];
+    for(let i = 0; i < 3; i++){
+      try{
+        const t0 = Date.now();
+        const r = await fetch(SUPA_URL + '/rest/v1/cme_setores?select=setor&limit=1', { headers:{ apikey:SUPA_KEY }, cache:'no-store' });
+        const d = r.headers.get('Date'), t1 = Date.now();
+        if(d && !isNaN(new Date(d).getTime())) am.push({ off: new Date(d).getTime() + 500 - (t0 + t1) / 2, rtt: t1 - t0 });   // +500 ms: o cabeçalho Date vem sem frações de segundo
+      }catch(e){}
+    }
+    if(am.length){
+      const melhor = am.slice().sort((a, b) => a.rtt - b.rtt)[0];
+      _CME.relogioConfere = am.length >= 2 && am.every(x => Math.abs(x.off - melhor.off) < 120000);
+      const mediana = am.map(x => x.off).sort((a, b) => a - b)[Math.floor(am.length / 2)];
+      _CME.relogioOff = _CME.relogioConfere ? melhor.off : mediana; _CME.relogioOk = true;
+    }
   }catch(e){}
 }
 function _cmeAvisoRelogio(){
-  if(!_CME.relogioOk || Math.abs(_CME.relogioOff) < 300000) return '';
+  if(!_CME.relogioOk || !_CME.relogioConfere || Math.abs(_CME.relogioOff) < 300000) return '';
   const m = Math.round(Math.abs(_CME.relogioOff) / 60000);
   return '<div class="cme-aviso" style="margin-bottom:10px;padding:8px 12px;border-radius:8px">⚠ O relógio deste computador está <b>' + m + ' min ' + (_CME.relogioOff > 0 ? 'ATRASADO' : 'ADIANTADO') + '</b> em relação ao servidor. O Cronos corrige os horários que mostra e grava, mas ajuste o relógio do Windows (Configurações › Hora e idioma › Sincronizar agora).</div>';
 }
