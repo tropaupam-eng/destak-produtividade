@@ -21,6 +21,16 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## v4.89.440 — CME: registro de tempo de retorno dos setores e novo fluxo M03
+- Chamado do CME (Distribuição › CME): o fluxo do motivo aparece completo, só para consulta. Passos sem botão; o chamado não avança mais etapa por etapa.
+- Em laranja ficam os passos em que a CME pede algo a um setor e espera o retorno. Botão "Solicitei" grava a hora do pedido (hora do servidor); a CME digita a hora do retorno à CME e salva. Quadro fica verde quando salvo. Trechos medidos por motivo em `_CME_MEDIR` (M10 e M08 sem tempo; M03: Armazém+CFTV e Comercial/refaturamento).
+- Encerrar chamado: "Como terminou" começa em "Em andamento" (botão desativado); só encerra com "Resolvido" ou "Sem solução". Observação opcional. Não encerra se houver "Solicitei" sem retorno salvo.
+- M03 Falta de mercadoria redesenhado conforme o novo fluxo (passos antigos ficam como `legado` para os chamados abertos continuarem legíveis); M16 ganhou o passo "Supervisor realizou a tratativa e retornou à CME".
+- Dados: usa as tabelas que já existem (`cme_acionamentos`: acionado_em = pedido, retorno_em = retorno digitado, retorno_obs guarda {passo, fluxo}). Nenhum SQL novo.
+Como desfazer: `git revert` do commit v4.89.430.
+Pendente/risco: o retorno não pode ser corrigido depois de salvo (o banco trava a linha); não há painel de mediana/P90 por setor ainda; telefones dos setores (CME › Setores) estão vazios, então o WhatsApp não é usado neste modo.
+
+
 ## 2026-12-14, Gabriel: Absenteísmo: novo status "Suspensão" no quadro Lançar status — v4.89.435
 Onde: `index.html`. Chip "Suspensão" no quadro `modal-abs-status` (vale para Abs. Expedição, Abs. Recebimento/Armaz. e Distribuição, que usam o mesmo quadro); `_absStatusCor.suspensao` (cor laranja, rótulo, ícone) para lista/calendário/quadro semanal; `selecionarStatusMs` esconde "Presente" com Suspensão; o lançamento em massa de presença não sobrescreve suspensão; quem está suspenso hoje não volta à lista de "sem lançamento"; selo "Suspenso" no nome na tela do Armazém; cor/ícone na tabela de Distribuição. Grava `absenteismo.status = 'suspensao'`, um dia por lançamento (mesmo caminho de Falta/Folga).
 Como desfazer: `git revert` do commit desta entrada (lançamentos já gravados com status suspensao ficam no banco, sem cor/rótulo).
