@@ -22021,6 +22021,28 @@ function _cmeAgilPendencias(c, etapa){
   });
   return falta;
 }
+// Passos em que a CME só CONFIRMA uma resposta (sem tempo): hoje, se o motorista encontrou a mercadoria (M03). Fica em cme_acionamentos
+// (setor 'motorista', resposta em retorno_obs.conf), já com retorno gravado, então não entra em "aguardando retorno" nem altera as etapas.
+const _CME_CONFIRMAR = { M03:{ 4:true } };
+const _cmeAgilConfirma = (cod, n) => !!(_CME_CONFIRMAR[cod] && _CME_CONFIRMAR[cod][n]);
+function _cmeAgilConfirmacao(c, cod, n){
+  const a = _cmeAgilAcionPasso(c, cod, n, 'motorista');
+  if(!a) return null;
+  try{ const j = JSON.parse(a.retorno_obs || ''); return j && j.conf ? { txt:j.conf, a } : null; }catch(e){ return null; }
+}
+function cmeAgilConfirmar(chamadoId, cod, n, idx){
+  _cmeAcao('cmeAgilConfirmar|' + chamadoId + cod + n, async () => {
+    const c = _CME.chamados.find(x => x.id === chamadoId), et = c && _cmeEtapaAtiva(c);
+    const passo = _cmePassoDef(cod, n), op = passo && passo.opcoes && passo.opcoes[idx];
+    if(!c || !et || !op || _cmeAgilConfirmacao(c, cod, n)) return;
+    await supaFetch('cme_acionamentos', { method:'POST', body: JSON.stringify({ chamado_id:c.id, etapa_id:et.id, setor:'motorista', acionado_por:_cmeUsuario(), retorno_obs: JSON.stringify({ passo:n, fluxo:cod, conf:op.label }) }) });
+    await cmeCarregar();
+    const a = _cmeAgilAcionPasso(c, cod, n, 'motorista');
+    if(a && !a.retorno_registrado_em) await supaFetch('cme_acionamentos?id=eq.' + a.id, { method:'PATCH', body: JSON.stringify({ retorno_registrado_por:_cmeUsuario(), retorno_registrado_em:new Date().toISOString() }) });
+    showToast('Confirmado: ' + op.label, 'success');
+    await cmeCarregar(); cmeRender();
+  });
+}
 function cmeAgilSolicitei(chamadoId, cod, n, k){
   _cmeAcao('cmeAgilSolicitei|' + chamadoId + cod + n + k, async () => {
     const c = _CME.chamados.find(x => x.id === chamadoId), et = c && _cmeEtapaAtiva(c);
@@ -22271,7 +22293,7 @@ function _cmeAgilMapaHtml(c, ativa){
   if(!F) return '';
   const et = (_CME.etapas[c.id] || []).filter(e => _cmeEtapaFluxoCod(e, c) === cod);
   const nums = Object.keys(F.passos).map(Number).filter(n => !F.passos[n].legado).sort((a, b) => a - b);
-  let h = '<div class="cme-lab" style="margin-bottom:6px">' + (cod === 'DEV' ? 'Fluxo de Devolução' : escapeHtml(F.label)) + ' <span class="cme-mut">· consulta do fluxo · laranja: tempo de retorno a registrar · verde: tempo registrado</span></div><div class="cme-mapa">';
+  let h = '<div class="cme-lab" style="margin-bottom:6px">' + (cod === 'DEV' ? 'Fluxo de Devolução' : escapeHtml(F.label)) + ' <span class="cme-mut">· consulta do fluxo · laranja: a registrar (tempo de retorno ou confirmação) · verde: registrado</span></div><div class="cme-mapa">';
   nums.forEach(n => {
     const p = F.passos[n], m = _cmeAgilMed(cod, n);
     const e = et.find(x => x.numero_sequencia === n);
@@ -22282,6 +22304,12 @@ function _cmeAgilMapaHtml(c, ativa){
     if(p.tipo === 'decisao') corpo += '<div class="cme-mapa-dec">' + p.opcoes.map(o => escapeHtml(o.label) + ' → ' + (o.next === 'FIM' ? 'fim' : (typeof o.next === 'string' ? 'devolução' : 'passo ' + o.next))).join(' · ') + '</div>';
     else if(p.next === 'FIM') corpo += '<div class="cme-mapa-dec">→ fim do chamado</div>';
     else if(typeof p.next === 'string') corpo += '<div class="cme-mapa-dec">→ abre o Fluxo de Devolução</div>';
+    const conf = _cmeAgilConfirma(cod, n) ? _cmeAgilConfirmacao(c, cod, n) : null;
+    if(_cmeAgilConfirma(cod, n)){
+      const hhc = x => new Date(x).toLocaleTimeString('pt-BR', { hour:'2-digit', minute:'2-digit', timeZone:'America/Bahia' });
+      if(conf) corpo += '<div class="cme-mapa-tempo">✓ Confirmado: <span class="ok">' + escapeHtml(conf.txt) + '</span> <span class="cme-mut">(' + hhc(conf.a.acionado_em) + (conf.a.acionado_por ? ' por ' + escapeHtml(conf.a.acionado_por) : '') + ')</span></div>';
+      else corpo += '<div class="cme-mapa-tempo">Confirme com o motorista: <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">' + p.opcoes.map((o, i) => '<button class="cme-btn pri" onclick="cmeAgilConfirmar(\'' + c.id + '\',\'' + cod + '\',' + n + ',' + i + ')">' + escapeHtml(o.label) + '</button>').join('') + '</div></div>';
+    }
     if(m === 'A'){
       corpo += '<div class="cme-mapa-tempo">⏱ Tempo de retorno à CME <span class="cme-mut" style="font-weight:400">(do pedido até a resposta chegar)</span>' + _cmeAgilSetoresMed(p, cod, n).map(k => {
         const a = _cmeAgilAcionPasso(c, cod, n, k), t = _cmeAgilTempoDe(a), nome = escapeHtml(_cmeQuemLabel(k));
@@ -22294,7 +22322,7 @@ function _cmeAgilMapaHtml(c, ativa){
     } else if(m === 'E' || m === 'D'){
       /* fim do trecho: sem destaque de cor */
     }
-    h += '<div class="cme-mapa-row' + (m === 'A' ? (blocoOk ? ' done' : ' gargalo') : '') + '"><div class="cme-mapa-n">' + (blocoOk ? '✓' : n) + '</div><div class="cme-mapa-corpo">' + corpo + '</div></div>';
+    h += '<div class="cme-mapa-row' + (m === 'A' ? (blocoOk ? ' done' : ' gargalo') : (_cmeAgilConfirma(cod, n) ? (conf ? ' done' : ' gargalo') : '')) + '"><div class="cme-mapa-n">' + ((blocoOk || conf) ? '✓' : n) + '</div><div class="cme-mapa-corpo">' + corpo + '</div></div>';
   });
   return h + '</div>';
 }
