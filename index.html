@@ -2636,6 +2636,8 @@ body.light-theme{
 #page-cme .cme-l2{font-size:.83rem;color:var(--text-secondary)}
 #page-cme .cme-l3{font-size:.85rem;color:var(--text-primary)}
 #page-cme .cme-l4{font-size:.75rem;color:var(--text-muted)}
+#page-cme .cme-excluir{margin-left:auto;background:transparent;border:1px solid #dc2626;color:#dc2626;border-radius:6px;padding:2px 10px;font-size:.72rem;font-weight:700;cursor:pointer}
+#page-cme .cme-excluir:hover{background:#dc2626;color:#fff}
 #page-cme .cme-aviso{color:#b45309;font-weight:700}
 #page-cme .cme-det{border-top:1px solid var(--border);padding:14px;background:var(--bg-card2);display:grid;gap:14px}
 #page-cme .cme-lab{font-size:.7rem;font-weight:800;color:var(--text-muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px}
@@ -21708,6 +21710,7 @@ function _cmeCardHtml(c){
         (aberto ? '<span class="cme-pill cme-pend" title="Setor que ainda precisa dar a devolutiva deste chamado">Aguardando devolutiva: ' + escapeHtml(_cmeSetorLabel(c.setor)) + '</span>' : '<span class="cme-pill cme-setor">' + escapeHtml(_cmeSetorLabel(c.setor)) + '</span>') +
         (aberto && _cmePrazoMin(c) != null ? (() => { const p = _cmePrazoInfo(c); return '<span class="cme-pill cme-prazo ' + p.cls + '" data-id="' + c.id + '" title="Prazo de ' + _cmePrazoMin(c) + ' min para o setor dar a devolutiva ao CME, contado desde que o chamado chegou nesse setor">' + p.txt + '</span>'; })() : '') +
         (parado ? '<span class="cme-pill" style="background:#dc2626;color:#fff">Parado há ' + _cmeHa(ultAtivEm) + '</span>' : '') +
+        (_cmeEhAdmin() ? '<button type="button" class="cme-excluir" title="Excluir este chamado (somente administrador)" onclick="event.stopPropagation();cmeExcluirChamado(\'' + c.id + '\')">🗑 Excluir</button>' : '') +
       '</div>' +
       '<div class="cme-l2">' + info.join(' · ') + '</div>' +
       '<div class="cme-l3">' + (aberto ? _cmeAcionarHtml(c) : 'Encerrado ' + _cmeFmt(c.encerrado_em) + (c.encerrado_por ? ' por ' + escapeHtml(c.encerrado_por) : '')) + '</div>' +
@@ -21717,6 +21720,31 @@ function _cmeCardHtml(c){
   return h + '</div>';
 }
 
+// Excluir chamado: só administrador do Cronos. Apaga o chamado e tudo que pende dele
+// (acionamentos, tentativas e etapas), nessa ordem, e deixa rastro no log de uso.
+function _cmeEhAdmin(){ return (typeof USUARIO_LOGADO !== 'undefined') && !!USUARIO_LOGADO && USUARIO_LOGADO.perfil === 'admin'; }
+async function cmeExcluirChamado(id){
+  if(!_cmeEhAdmin()){ showToast('Só administrador do Cronos pode excluir chamados.', 'err'); return; }
+  const c = (_CME.chamados || []).find(x => x.id === id); if(!c) return;
+  const resumo = '#' + c.numero + ' · Pedido ' + (c.pedido || '—') + (c.motivo_nome ? ' · ' + c.motivo_nome : '') + ' · ' + (c.status || '');
+  if(!confirm('EXCLUIR DEFINITIVAMENTE este chamado?\n\n' + resumo + '\n\nApaga também as etapas, tentativas e tempos registrados. Não dá para desfazer.')) return;
+  try{
+    const q = 'chamado_id=eq.' + id;
+    if(_cmeMigOk()) await supaFetch('cme_acionamentos?' + q, { method:'DELETE', prefer:'return=minimal' });
+    await supaFetch('cme_tentativas?' + q, { method:'DELETE', prefer:'return=minimal' });
+    await supaFetch('cme_etapas?' + q, { method:'DELETE', prefer:'return=minimal' });
+    const apagado = await supaFetch('cme_chamados?id=eq.' + id, { method:'DELETE', prefer:'return=representation' });
+    if(!apagado || !apagado.length) throw new Error('o banco não confirmou a exclusão do chamado');
+    cmeLog('acao', 'excluir_chamado', { numero:c.numero, ok:true, ctx:{ pedido:c.pedido, motivo:c.motivo_cod || null, status:c.status } });
+    if(_CME.aberto === id) _CME.aberto = null;
+    await cmeCarregar(); cmeRender();
+    showToast('Chamado #' + c.numero + ' excluído.', 'ok');
+  }catch(e){
+    cmeLog('acao', 'excluir_chamado', { numero:c.numero, ok:false, msg:(e && e.message) || String(e) });
+    showToast('Não consegui excluir o chamado #' + c.numero + ': ' + ((e && e.message) || e), 'err', 7000);
+    try{ await cmeCarregar(); cmeRender(); }catch(_){}
+  }
+}
 // Lista de tentativas DE UMA ETAPA SÓ (chat dentro do setor daquela etapa)
 function _cmeTentativasHtml(tentativas){
   if(!tentativas.length) return '<div class="cme-mut">Nenhuma tentativa registrada nesta etapa.</div>';
