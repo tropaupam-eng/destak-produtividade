@@ -21,6 +21,13 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## v4.89.443 — CME: botão "Excluir" chamado (só administrador)
+- Cada card da CME ganha o botão "🗑 Excluir", visível só para `USUARIO_LOGADO.perfil === 'admin'` (`_cmeEhAdmin`). Pede confirmação com número, pedido, motivo e status; apaga acionamentos, tentativas, etapas e por fim o chamado (função `cmeExcluirChamado`). Exige que o banco confirme a exclusão do chamado; se falhar, mostra o motivo.
+- Cada exclusão (ok ou falha) fica no log de uso (`cme_log_uso`, acao `excluir_chamado`) com usuário, número, pedido, motivo e status.
+Como desfazer: `git revert` do commit v4.89.443. Chamados já excluídos não voltam.
+Pendente/risco: a trava é só na tela. O banco aceita DELETE de qualquer sessão (anon key), então não é proteção contra quem chamar a API direto; para travar de verdade seria preciso regra no banco (Daniel). Não foi testado no banco real (só na simulação).
+
+
 ## v4.89.442 — CME: M01 (forma de pagamento) corrigido e fluxo desenhado como fluxograma (M01 e M04)
 - M01 Alteração da forma de pagamento, caminho do boleto: a CME aciona o **Financeiro** (antes Comercial) e o **Setor Fiscal** devolve o novo boleto à CME. Trechos de tempo (laranja) continuam: boleto (pedido ao Financeiro, boleto volta do Fiscal) e cartão (pedido ao Financeiro, link volta). Config em `_CME_MEDIR.M01`.
 - M01 PIX e dinheiro como no desenho do fluxo: PIX volta a ter "Receber do cliente o comprovante" (motorista); "Recolher o pagamento em dinheiro" passa a ser do motorista; o passo antigo da CME ficou como legado (chamados abertos continuam legíveis).
