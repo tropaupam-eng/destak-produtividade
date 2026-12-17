@@ -21,6 +21,14 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## v4.89.442 — CME: M01 (forma de pagamento) corrigido e fluxo desenhado como fluxograma (M01 e M04)
+- M01 Alteração da forma de pagamento, caminho do boleto: a CME aciona o **Financeiro** (antes Comercial) e o **Setor Fiscal** devolve o novo boleto à CME. Trechos de tempo (laranja) continuam: boleto (pedido ao Financeiro, boleto volta do Fiscal) e cartão (pedido ao Financeiro, link volta). Config em `_CME_MEDIR.M01`.
+- M01 PIX e dinheiro como no desenho do fluxo: PIX volta a ter "Receber do cliente o comprovante" (motorista); "Recolher o pagamento em dinheiro" passa a ser do motorista; o passo antigo da CME ficou como legado (chamados abertos continuam legíveis).
+- Fluxo do chamado desenhado como fluxograma (caixas com rodapé do responsável, losangos de decisão, setas rotuladas, Fim recebendo setas por topo/esquerda/base) só para M01 e M04. Lista em `_CME_FLUXOGRAMA`; os demais motivos seguem na lista de passos. Layout automático (`_cmeFxLayout`, `_cmeFxSvg`), sem SQL novo. Losango do M01 usa texto curto ("Forma de pagamento desejada?") via campo `curto`.
+Como desfazer: `git revert` do commit v4.89.442.
+Pendente/risco: M11 e M13 ainda têm uma seta cruzando a caixa "Fluxo de Devolução" no desenho (corrigir antes de ligar esses motivos ao fluxograma). Um chamado M01 de boleto aberto antes desta mudança, com "Solicitei" ao Comercial, deixa de mostrar esse tempo no quadro (o dado continua no banco).
+
+
 ## v4.89.441 — CME: confirmação "mercadoria encontrada?" (M03) e aviso de relógio mais confiável
 - M03 Falta de mercadoria, passo 4 ("A mercadoria foi encontrada?"): botões "Sim, encontrada" / "Não encontrada" no fluxo de consulta. Sem tempo e sem travar o chamado; mostra quem confirmou e a hora. Fica em `cme_acionamentos` (setor 'motorista', resposta em `retorno_obs.conf`, retorno gravado na hora). Config em `_CME_CONFIRMAR`.
 - Aviso "relógio do computador adiantado/atrasado" (CME): agora mede 3 vezes e só avisa se as 3 concordarem e a diferença passar de 5 min. Antes, uma única medida ruim gerava o aviso (visto com 30 min, sendo o real ~1 min 45 s). A correção dos horários usa a medida mais rápida, ou a mediana se discordarem.
