@@ -2704,6 +2704,20 @@ body.light-theme{
 .cme-mapa-corpo{flex:1;min-width:0}
 .cme-mapa-quem{font-size:.68rem;font-weight:800;color:#7c3aed;text-transform:uppercase;letter-spacing:.03em}
 .cme-mapa-dec{font-size:.74rem;color:var(--text-muted);margin-top:2px}
+.cme-fx-wrap{overflow-x:auto;margin:0 0 6px;padding:6px;border:1px solid var(--border);border-radius:10px;background:var(--bg-card2)}
+.cme-fx{display:block;font-family:inherit}
+.cme-fx-box{fill:var(--bg-card);stroke:var(--text-primary);stroke-width:1.6}
+.cme-fx-foot{fill:#203864}
+.cme-fx-txt{fill:var(--text-primary);font-size:12.5px}.cme-fx-txt.s{font-size:11px}.cme-fx-txt.b{font-weight:800;font-size:13px}
+.cme-fx-foot-t{fill:#fff;font-size:12px;font-weight:600}
+.cme-fx-seta{stroke:var(--text-primary);stroke-width:1.6;fill:none}
+.cme-fx-ponta{fill:var(--text-primary)}
+.cme-fx-lab{fill:var(--text-primary);font-size:12px;font-weight:800}
+.cme-fx-n{fill:#64748b}.cme-fx-nt{fill:#fff;font-size:11px;font-weight:800}
+.cme-fx-gargalo .cme-fx-box{stroke:#f59e0b;stroke-width:3.4;fill:color-mix(in srgb,#f59e0b 13%,var(--bg-card))}
+.cme-fx-gargalo .cme-fx-n{fill:#f59e0b}
+.cme-fx-done .cme-fx-box{stroke:#059669;stroke-width:3.4;fill:color-mix(in srgb,#059669 12%,var(--bg-card))}
+.cme-fx-done .cme-fx-n{fill:#059669}
 .cme-mapa-row.gargalo{border:2px solid #f59e0b;background:color-mix(in srgb,#f59e0b 9%,var(--bg-card))}
 .cme-mapa-tempo{margin-top:6px;padding:6px 8px;border-radius:8px;background:color-mix(in srgb,#f59e0b 16%,transparent);font-size:.8rem;font-weight:700}
 .cme-mapa-tempo .ok{color:#059669}.cme-mapa-tempo .andamento{color:#b45309}
@@ -22288,14 +22302,15 @@ function _cmeAgilTempoTxt(a){
   const min = Math.max(0, Math.round((new Date(a.retorno_em) - new Date(a.acionado_em)) / 60000));
   return '<span class="ok">início ' + hh(a.acionado_em) + ' → fim ' + hh(a.retorno_em) + ' · ' + (min < 1 ? 'menos de 1 min' : min + ' min') + '</span>';
 }
-function _cmeAgilMapaHtml(c, ativa){
+function _cmeAgilMapaLista(c, ativa, soQuadros){
   const cod = _cmeEtapaFluxoCod(ativa, c), F = cod === 'DEV' ? _CME_FLUXOS.DEV : _CME_FLUXOS[c.motivo_cod];
   if(!F) return '';
   const et = (_CME.etapas[c.id] || []).filter(e => _cmeEtapaFluxoCod(e, c) === cod);
   const nums = Object.keys(F.passos).map(Number).filter(n => !F.passos[n].legado).sort((a, b) => a - b);
-  let h = '<div class="cme-lab" style="margin-bottom:6px">' + (cod === 'DEV' ? 'Fluxo de Devolução' : escapeHtml(F.label)) + ' <span class="cme-mut">· consulta do fluxo · laranja: a registrar (tempo de retorno ou confirmação) · verde: registrado</span></div><div class="cme-mapa">';
+  let h = soQuadros ? '<div class="cme-lab" style="margin:12px 0 6px">A registrar neste chamado <span class="cme-mut">· os passos em laranja do fluxo acima</span></div><div class="cme-mapa">' : '<div class="cme-lab" style="margin-bottom:6px">' + (cod === 'DEV' ? 'Fluxo de Devolução' : escapeHtml(F.label)) + '</div><div class="cme-mapa">';
   nums.forEach(n => {
     const p = F.passos[n], m = _cmeAgilMed(cod, n);
+    if(soQuadros && !(m === 'A' || _cmeAgilConfirma(cod, n))) return;
     const e = et.find(x => x.numero_sequencia === n);
     const visitado = !!e || n < (F.inicio || 1) || et.some(x => (x.observacao_saida || '').indexOf(p.oque) >= 0);
     const ehAtiva = !!e && !e.encerrado_em;
@@ -22325,6 +22340,119 @@ function _cmeAgilMapaHtml(c, ativa){
     h += '<div class="cme-mapa-row' + (m === 'A' ? (blocoOk ? ' done' : ' gargalo') : (_cmeAgilConfirma(cod, n) ? (conf ? ' done' : ' gargalo') : '')) + '"><div class="cme-mapa-n">' + ((blocoOk || conf) ? '✓' : n) + '</div><div class="cme-mapa-corpo">' + corpo + '</div></div>';
   });
   return h + '</div>';
+}
+
+// ── Fluxograma do motivo (desenhado a partir dos passos; só consulta) ──
+const _CME_FX = { CW:200, CH:112, GX:64, GY:30, PAD:16 };
+function _cmeFxQuebra(t, max, linhas){
+  const ps = String(t || '').split(/\s+/).filter(Boolean), out = []; let cur = '';
+  ps.forEach(w => { if(cur && (cur + ' ' + w).length > max){ out.push(cur); cur = w; } else cur = cur ? cur + ' ' + w : w; });
+  if(cur) out.push(cur);
+  if(out.length > linhas){ out.length = linhas; out[linhas - 1] = out[linhas - 1].replace(/.{0,2}$$/, '…'); }
+  return out;
+}
+function _cmeFxLayout(F){
+  const nums = Object.keys(F.passos).map(Number).filter(n => !F.passos[n].legado).sort((a, b) => a - b);
+  if(!nums.length) return null;
+  const start = nums[0], arestas = [];
+  nums.forEach(n => {
+    const p = F.passos[n];
+    const alvos = p.tipo === 'decisao' ? p.opcoes.map(o => ({ t:o.next, r:o.label })) : [{ t:p.next, r:'' }];
+    alvos.forEach((a, i) => { let para = a.t; if(para !== 'FIM'){ if(typeof para === 'string') para = 'DEV'; else if(!nums.includes(para)) return; } arestas.push({ de:n, para, rot:a.r, idx:i }); });
+  });
+  const filhos = id => arestas.filter(e => e.de === id);
+  const cor = {}, volta = new Set();
+  (function dfs(u){ cor[u] = 1; filhos(u).forEach(e => { if(cor[e.para] === 1) volta.add(e); else if(!cor[e.para]) dfs(e.para); }); cor[u] = 2; })(start);
+  const ids = nums.filter(n => cor[n]);
+  const col = {}; ids.forEach(i => col[i] = 0);
+  for(let it = 0; it < ids.length + 2; it++){
+    let mudou = false;
+    arestas.forEach(e => { if(volta.has(e) || e.para === 'FIM' || e.para === 'DEV' || !cor[e.de]) return; if(col[e.para] < col[e.de] + 1){ col[e.para] = col[e.de] + 1; mudou = true; } });
+    if(!mudou) break;
+  }
+  const maxCol = Math.max(...ids.map(i => col[i]));
+  const temFim = arestas.some(e => e.para === 'FIM' && cor[e.de]), temDev = arestas.some(e => e.para === 'DEV' && cor[e.de]);
+  if(temFim){ ids.push('FIM'); col.FIM = maxCol + 1; }
+  if(temDev){ ids.push('DEV'); col.DEV = maxCol + 1; }
+  const lin = {}, ocup = {}; let prox = 0;
+  const coloca = (id, l) => { while(ocup[col[id] + ':' + l]) l++; lin[id] = l; ocup[col[id] + ':' + l] = id; if(l >= prox) prox = l + 1; return l; };
+  (function pos(u, l){
+    if(lin[u] !== undefined) return;
+    l = coloca(u, l);
+    let primeiro = true;
+    filhos(u).forEach(e => { if(volta.has(e) || e.para === 'FIM' || e.para === 'DEV' || lin[e.para] !== undefined) return; pos(e.para, primeiro ? l : prox); primeiro = false; });
+  })(start, 0);
+  ['FIM', 'DEV'].forEach(t => { if(col[t] === undefined) return; const pais = arestas.filter(e => e.para === t && lin[e.de] !== undefined).map(e => lin[e.de]); coloca(t, pais.length ? Math.round(pais.reduce((x, y) => x + y, 0) / pais.length) : 0); });
+  const usadas = [...new Set(ids.map(i => lin[i]))].sort((a, b) => a - b);
+  ids.forEach(i => lin[i] = usadas.indexOf(lin[i]));
+  const cel = {}; ids.forEach(i => cel[col[i] + ':' + lin[i]] = i);
+  return { ids, arestas, volta, col, lin, cel, nLin:usadas.length, nCol:Math.max(...ids.map(i => col[i])) + 1 };
+}
+function _cmeAgilEstadoPasso(c, cod, n){
+  const F = cod === 'DEV' ? _CME_FLUXOS.DEV : _CME_FLUXOS[c.motivo_cod], p = F && F.passos[n], m = _cmeAgilMed(cod, n);
+  if(!p) return '';
+  if(m === 'A') return _cmeAgilSetoresMed(p, cod, n).every(k => _cmeAgilTempoDe(_cmeAgilAcionPasso(c, cod, n, k))) ? 'done' : 'gargalo';
+  if(_cmeAgilConfirma(cod, n)) return _cmeAgilConfirmacao(c, cod, n) ? 'done' : 'gargalo';
+  return '';
+}
+function _cmeFxSvg(c, cod, F){
+  const L = _cmeFxLayout(F);
+  if(!L) return '';
+  const { CW, CH, GX, GY, PAD } = _CME_FX;
+  const W = PAD * 2 + L.nCol * CW + (L.nCol - 1) * GX, H = PAD * 2 + L.nLin * CH + (L.nLin - 1) * GY;
+  const P = {};
+  L.ids.forEach(id => {
+    const cx0 = PAD + L.col[id] * (CW + GX), cy0 = PAD + L.lin[id] * (CH + GY);
+    let w = 180, h = 100;
+    if(id === 'FIM'){ w = 70; h = 44; } else if(id === 'DEV'){ w = 150; h = 52; } else if(F.passos[id].tipo === 'decisao'){ w = CW; h = CH; }
+    P[id] = { x:cx0 + (CW - w) / 2, y:cy0 + (CH - h) / 2, w, h, col:L.col[id], lin:L.lin[id] };
+  });
+  const livre = (l, c0, c1) => { for(let k = c0; k <= c1; k++) if(L.cel[k + ':' + l]) return false; return true; };
+  let setas = '', rotulos = '';
+  L.arestas.forEach(e => {
+    const a = P[e.de], b = P[e.para];
+    if(!a || !b) return;
+    const decisao = F.passos[e.de] && F.passos[e.de].tipo === 'decisao';
+    const sx = a.x + a.w, sy = a.y + a.h / 2, tx = b.x, ty = b.y + b.h / 2, cxB = tx - GX / 2, cxA = sx + GX / 2;
+    let pts, lx, ly;
+    const abaixo = b.lin > a.lin && !L.volta.has(e);
+    if(decisao && e.idx > 0 && abaixo && livre(b.lin, a.col + 1, b.col - 1)){
+      const bx = a.x + a.w / 2, by = a.y + a.h;
+      pts = [[bx, by], [bx, ty], [tx, ty]]; lx = bx + 8; ly = ty - 7;
+    } else if(b.col === a.col + 1 && Math.abs(sy - ty) < 1){ pts = [[sx, sy], [tx, ty]]; lx = sx + 6; ly = sy - 7; }
+    else if(livre(a.lin, a.col + 1, b.col - 1) || b.col <= a.col){ pts = [[sx, sy], [cxB, sy], [cxB, ty], [tx, ty]]; lx = sx + 6; ly = sy - 7; }
+    else if(livre(b.lin, a.col + 1, b.col - 1)){ pts = [[sx, sy], [cxA, sy], [cxA, ty], [tx, ty]]; lx = sx + 6; ly = sy - 7; }
+    else { pts = [[sx, sy], [cxB, sy], [cxB, ty], [tx, ty]]; lx = sx + 6; ly = sy - 7; }
+    setas += '<polyline class="cme-fx-seta" points="' + pts.map(q => Math.round(q[0]) + ',' + Math.round(q[1])).join(' ') + '" marker-end="url(#cmeFxPonta)"/>';
+    if(decisao && e.rot) rotulos += '<text class="cme-fx-lab" x="' + Math.round(lx) + '" y="' + Math.round(ly) + '">' + escapeHtml(_cmeFxQuebra(e.rot.replace(/^(Sim|Não),?\s*/i, '$$1 ').replace(/\s+/g, ' '), 18, 1)[0] || '') + '</text>';
+  });
+  let nos = '';
+  L.ids.forEach(id => {
+    const q = P[id];
+    if(id === 'FIM'){ nos += '<g><ellipse class="cme-fx-box" cx="' + (q.x + q.w / 2) + '" cy="' + (q.y + q.h / 2) + '" rx="' + q.w / 2 + '" ry="' + q.h / 2 + '"/><text class="cme-fx-txt b" x="' + (q.x + q.w / 2) + '" y="' + (q.y + q.h / 2 + 5) + '" text-anchor="middle">Fim</text></g>'; return; }
+    if(id === 'DEV'){ nos += '<g><rect class="cme-fx-box" x="' + q.x + '" y="' + q.y + '" width="' + q.w + '" height="' + q.h + '" rx="8"/><text class="cme-fx-txt b" x="' + (q.x + q.w / 2) + '" y="' + (q.y + q.h / 2 + 5) + '" text-anchor="middle">Fluxo de Devolução</text></g>'; return; }
+    const p = F.passos[id], est = _cmeAgilEstadoPasso(c, cod, id), cls = est ? ' cme-fx-' + est : '', tip = '<title>' + escapeHtml(id + ' · ' + _cmeQuemLabel(p.quem) + ' · ' + p.oque) + '</title>';
+    const emblema = '<circle class="cme-fx-n" cx="' + (q.x + 13) + '" cy="' + (q.y + 13) + '" r="11"/><text class="cme-fx-nt" x="' + (q.x + 13) + '" y="' + (q.y + 17) + '" text-anchor="middle">' + (est === 'done' ? '✓' : id) + '</text>';
+    if(p.tipo === 'decisao'){
+      const cx = q.x + q.w / 2, cy = q.y + q.h / 2, ls = _cmeFxQuebra(p.oque, 17, 5), t0 = cy - (ls.length - 1) * 6.5 + 4;
+      nos += '<g class="cme-fx-no' + cls + '">' + tip + '<polygon class="cme-fx-box" points="' + cx + ',' + q.y + ' ' + (q.x + q.w) + ',' + cy + ' ' + cx + ',' + (q.y + q.h) + ' ' + q.x + ',' + cy + '"/>' +
+        ls.map((t, i) => '<text class="cme-fx-txt s" x="' + cx + '" y="' + (t0 + i * 13) + '" text-anchor="middle">' + escapeHtml(t) + '</text>').join('') + emblema.replace(/cx="[^"]+" cy="[^"]+"/, 'cx="' + (q.x + q.w / 2 - 74) + '" cy="' + (q.y + 22) + '"').replace(/x="[^"]+" y="[^"]+" text-anchor/, 'x="' + (q.x + q.w / 2 - 74) + '" y="' + (q.y + 26) + '" text-anchor') + '</g>';
+      return;
+    }
+    const ls = _cmeFxQuebra(p.oque, 26, 4), areaH = q.h - 26, t0 = q.y + areaH / 2 - (ls.length - 1) * 8 + 4;
+    nos += '<g class="cme-fx-no' + cls + '">' + tip + '<rect class="cme-fx-box" x="' + q.x + '" y="' + q.y + '" width="' + q.w + '" height="' + q.h + '"/><rect class="cme-fx-foot" x="' + q.x + '" y="' + (q.y + q.h - 26) + '" width="' + q.w + '" height="26"/>' +
+      ls.map((t, i) => '<text class="cme-fx-txt" x="' + (q.x + q.w / 2) + '" y="' + (t0 + i * 16) + '" text-anchor="middle">' + escapeHtml(t) + '</text>').join('') +
+      '<text class="cme-fx-foot-t" x="' + (q.x + q.w / 2) + '" y="' + (q.y + q.h - 8) + '" text-anchor="middle">' + escapeHtml(_cmeQuemLabel(p.quem)) + '</text>' + emblema + '</g>';
+  });
+  return (W * 0.78 > 1250 ? '<div class="cme-mut" style="font-size:.74rem;margin:0 0 4px">Fluxo longo: role para o lado para ver todos os passos.</div>' : '') + '<div class="cme-fx-wrap"><svg class="cme-fx" viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;min-width:' + Math.round(Math.min(W, Math.max(900, W * 0.78))) + 'px" xmlns="http://www.w3.org/2000/svg"><defs><marker id="cmeFxPonta" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path class="cme-fx-ponta" d="M0,0 L10,5 L0,10 z"/></marker></defs>' + setas + nos + rotulos + '</svg></div>';
+}
+function _cmeAgilMapaHtml(c, ativa){
+  const cod = _cmeEtapaFluxoCod(ativa, c), F = cod === 'DEV' ? _CME_FLUXOS.DEV : _CME_FLUXOS[c.motivo_cod];
+  if(!F) return '';
+  let svg = '';
+  try{ svg = _cmeFxSvg(c, cod, F); }catch(e){ svg = ''; }
+  if(!svg) return _cmeAgilMapaLista(c, ativa, false);
+  return '<div class="cme-lab" style="margin-bottom:6px">' + (cod === 'DEV' ? 'Fluxo de Devolução' : escapeHtml(F.label)) + ' <span class="cme-mut">· consulta do fluxo · <b style="color:#f59e0b">laranja</b>: a registrar · <b style="color:#059669">verde</b>: registrado</span></div>' + svg + _cmeAgilMapaLista(c, ativa, true);
 }
 // Encerrar o chamado: só exige que todo "Solicitei" já tenha o retorno registrado
 function _cmeAgilAbertosDoChamado(c){
