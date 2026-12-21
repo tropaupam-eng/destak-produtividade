@@ -21,6 +21,11 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-21, Gabriel: CME: cada chamado mostra o nome de quem abriu — v4.89.444
+Onde: `index.html`, `_cmeCardHtml` (linha "Aberto ..." do cartão do chamado): "Aberto 03/12, 11:07 por NOME (há 17 dias)". O nome vem de `cme_chamados.aberto_por`, que já era gravado ao abrir (usuário logado no chamado manual; quem registrou a ocorrência nos chamados automáticos); nada novo no banco. Só leitura.
+Como desfazer: `git revert` do commit desta entrada.
+Pendente/risco: nos chamados que vieram de ocorrência, "quem abriu" é quem registrou a ocorrência; chamado sem `aberto_por` mostra a linha como antes.
+
 ## v4.89.443 — CME: botão "Excluir" chamado (só administrador)
 - Cada card da CME ganha o botão "🗑 Excluir", visível só para `USUARIO_LOGADO.perfil === 'admin'` (`_cmeEhAdmin`). Pede confirmação com número, pedido, motivo e status; apaga acionamentos, tentativas, etapas e por fim o chamado (função `cmeExcluirChamado`). Exige que o banco confirme a exclusão do chamado; se falhar, mostra o motivo.
 - Cada exclusão (ok ou falha) fica no log de uso (`cme_log_uso`, acao `excluir_chamado`) com usuário, número, pedido, motivo e status.
