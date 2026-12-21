@@ -10652,7 +10652,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.444';
+const APP_VERSION = '4.89.445';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -40918,7 +40918,7 @@ async function _pnHtmlLiberacaoResumo(mes, und, ctx){
         <div><div style="font-size:.9rem;font-weight:700;letter-spacing:1px;color:var(--text-muted)">META</div><div style="font-size:1.6rem;font-weight:700">${META},00%</div><div style="font-size:.95rem;font-weight:700;color:${pct >= META ? '#16a34a' : '#ef4444'};margin-top:2px">${pct >= META ? 'Meta cumprida' : 'Meta não cumprida'}</div></div></div>
       ${barra}
       <div style="display:flex;gap:22px;margin-top:14px;font-size:.95rem;color:var(--text-secondary);flex-wrap:wrap"><span><b style="color:var(--red)">■</b> No prazo ${pt(p(noPrazo))}%</span><span><b style="color:#3b82f6">■</b> Rotas extras ${pt(p(extra))}%</span><span><b style="color:var(--text-muted)">■</b> Fora do prazo ${pt(p(fora))}%</span></div>
-      <div style="display:flex;gap:20px;margin-top:26px">${tile(noPrazo, 'NO PRAZO', 'Saiu na data agendada', 'var(--red)')}${tile(extra, 'ROTAS EXTRAS', 'Saíram sem agendamento — contam como no prazo', '#3b82f6')}${tile(fora, 'FORA DO PRAZO', 'Saiu depois da data ou passou sem saída', 'var(--border-med)')}${tile(total, 'TOTAL', 'No prazo + extras + fora', 'var(--text-muted)')}</div></div>`;
+      <div style="display:flex;gap:20px;margin-top:26px">${tile(noPrazo, 'NO PRAZO', 'Saída lançada na data agendada ou antes', 'var(--red)')}${tile(extra, 'ROTAS EXTRAS', 'Saíram sem agendamento — contam como no prazo', '#3b82f6')}${tile(fora, 'FORA DO PRAZO', 'Saiu depois da data ou passou sem saída', 'var(--border-med)')}${tile(total, 'TOTAL', 'No prazo + extras + fora', 'var(--text-muted)')}</div></div>`;
   const motMap = {};
   D.itens.filter(x=>x.foraPrazo).forEach(x=>{ const m = _libRotuloMotivo(x); motMap[m] = (motMap[m]||0) + 1; });
   const mot = Object.entries(motMap).sort((a,b)=>b[1]-a[1]);
@@ -43480,7 +43480,7 @@ function _pnNotaUnidade(und, semUnidade, semCargaVinc){
 // Pedido do usuário (2026-11-07): o indicador tem que vir do Calendário de rotas, não da
 // Expedição. Usa a MESMA regra de cor do calendário (renderAgendamentos / card "Calendário de
 // rotas" do Painel): verde = saiu na data, vermelho = saiu com atraso, resto = ainda sem saída.
-//  - NO PRAZO     = saídas verdes (saiu na data agendada ou antes);
+//  - NO PRAZO     = saída LANÇADA na Expedição (ts_saiu, Salvador) na data agendada ou antes (regra do usuário, 2026-12-21; sem carimbo usa a data de saída do cartão);
 //  - FORA DO PRAZO = saídas vermelhas + rotas que já passaram da data e não têm saída registrada;
 //  - rota de hoje ou de data futura que ainda não saiu NÃO é julgada (ainda dá tempo).
 // "Saiu" = agendamento realizado OU carga da mesma rota e data (ou vinculada pelo nº da carga) com
@@ -43542,19 +43542,26 @@ async function _liberacaoCalendarioMes(mes, undSel, rireSel, limite){
     if(cargasUnidade && a.carga && !cargasUnidade.passa(String(a.carga))) return false;
     return _passaFiltroRire(a.rota, rireSel);
   });
-  const dem = await supaFetch('demandas_rota?data_saida=gte.'+ini+'&data_saida=lte.'+fim+'&status='+SAIU+'&select=carga,rota,data_saida&limit=5000') || [];
+  const dem = await supaFetch('demandas_rota?data_saida=gte.'+ini+'&data_saida=lte.'+fim+'&status='+SAIU+'&select=carga,rota,data_saida,ts_saiu&limit=5000') || [];
   const cargasVinc = [...new Set(rows.map(r=>r.carga).filter(Boolean).map(String))].filter(c=>/^\d+$/.test(c));
-  const demCarga = cargasVinc.length ? await _pnEmLotes(cargasVinc, 100, ids=>supaFetch('demandas_rota?carga=in.('+ids.join(',')+')&status='+SAIU+'&select=carga,data_saida')) : [];
-  const saiuSet = new Set(dem.map(d=>chave(d.rota)+'|'+d.data_saida));
-  const dataCarga = new Map();
-  (demCarga||[]).forEach(d=>{ const k = String(d.carga), o = dataCarga.get(k); if(!o || d.data_saida < o) dataCarga.set(k, d.data_saida); });
+  const demCarga = cargasVinc.length ? await _pnEmLotes(cargasVinc, 100, ids=>supaFetch('demandas_rota?carga=in.('+ids.join(',')+')&status='+SAIU+'&select=carga,data_saida,ts_saiu')) : [];
+  // Dia da liberação = dia em que a saída foi LANÇADA na Expedição (ts_saiu, horário de Salvador) — pedido do usuário, 2026-12-21: a
+  // data de saída do cartão é só a prevista e quase sempre fica antes do lançamento. Sem carimbo (carga lançada retroativamente pela
+  // planilha, meses antigos) usa a data de saída do cartão, como antes. O vínculo com o agendamento segue pela rota + data de saída do cartão.
+  const diaLiberacao = d => dataLocalBRT(d.ts_saiu) || d.data_saida;
+  const menorDia = (m, k, v) => { const o = m.get(k); if(!o || v < o) m.set(k, v); };
+  const saiuMap = new Map();   // rota|data de saída do cartão -> menor dia de lançamento entre as cargas dessa rota e data
+  dem.forEach(d=>menorDia(saiuMap, chave(d.rota)+'|'+d.data_saida, diaLiberacao(d)));
+  const dataCarga = new Map();   // nº da carga vinculada -> dia de lançamento da saída
+  (demCarga||[]).forEach(d=>menorDia(dataCarga, String(d.carga), diaLiberacao(d)));
   const ATOM = { sem_veiculo:'veiculo', sem_motorista:'motorista', valor:'comercial', atraso_rota:'atraso_rota' };
   const motivoDe = a => { let k = a.motivo_atraso || ATOM[a.acao] || ''; if(k === 'outro') k = 'atraso_carregamento'; return k === 'saiu_data_correta' ? '' : k; };
-  const estadoDe = (a, sSet = saiuSet, dMap = dataCarga) => {
-    const mot = motivoDe(a), dc = a.carga ? dMap.get(String(a.carga)) : null;
+  const estadoDe = (a, sMap = saiuMap, dMap = dataCarga) => {
+    const mot = motivoDe(a), dc = a.carga ? dMap.get(String(a.carga)) : null, ds = sMap.get(chave(a.rota)+'|'+a.data) || null;
     if(a.motivo_atraso==='saiu_data_correta' && (dc || a.status==='realizado')) return 'ok';   // "Saiu no prazo" marcado pelo usuário vale sobre a data (pedido do usuário, 2026-11-23): chip verde mesmo com saída depois da data agendada
     if(dc && dc > a.data) return 'atraso';
-    if((dc && dc <= a.data) || sSet.has(chave(a.rota)+'|'+a.data)) return 'ok';
+    if(dc && dc <= a.data) return 'ok';
+    if(ds) return ds > a.data ? 'atraso' : 'ok';
     if(a.status === 'realizado') return mot ? 'atraso' : 'ok';
     return 'sem_saida';
   };
@@ -43591,9 +43598,10 @@ async function _liberacaoCalendarioMes(mes, undSel, rireSel, limite){
   let retro = null;
   if(retroSet){
     const ehR = c => retroSet.has(Math.round(Number(c)));
-    const saiuSem = new Set(dem.filter(d=>!ehR(d.carga)).map(d=>chave(d.rota)+'|'+d.data_saida));
+    const saiuSem = new Map();
+    dem.filter(d=>!ehR(d.carga)).forEach(d=>menorDia(saiuSem, chave(d.rota)+'|'+d.data_saida, diaLiberacao(d)));
     const dataSem = new Map();
-    (demCarga||[]).filter(d=>!ehR(d.carga)).forEach(d=>{ const k = String(d.carga), o = dataSem.get(k); if(!o || d.data_saida < o) dataSem.set(k, d.data_saida); });
+    (demCarga||[]).filter(d=>!ehR(d.carga)).forEach(d=>menorDia(dataSem, String(d.carga), diaLiberacao(d)));
     let rOk = 0, rFora = 0;
     rows.forEach(a=>{
       const com = estadoDe(a), sem = estadoDe(a, saiuSem, dataSem);
@@ -43622,8 +43630,8 @@ async function carregarPainelConferenciaPrazo(mesSelecionado){
     container.innerHTML = renderRelatorioNoPrazoSimples({
       indicadorNum:'03', titulo:'Liberação no Prazo', eyebrow:'SAÍDA DO VEÍCULO'+eyebrowRire, area:'OPERAÇÕES / DISTRIBUIÇÃO',
       mesRef: mes, metaPct: 90, noPrazoCount: noPrazo, foraCount: fora,
-      noPrazoDesc: 'Saiu na data agendada (Calendário de Saídas)',
-      foraDesc: 'Saiu depois da data, ou passou da data sem saída registrada',
+      noPrazoDesc: 'Saída lançada na Expedição na data agendada ou antes (Calendário de Saídas)',
+      foraDesc: 'Saída lançada depois da data agendada, ou passou da data sem saída registrada',
       extraCount: (pre.extras || []).length,
       extraDesc: 'Saíram sem agendamento no calendário (sem prazo; contam como no prazo)'
     }) + '<div style="margin-top:24px">' + await _pnHtmlLiberacaoCalendario(mes, window._painelIndUndSel||'', { naTela:true }, pre).catch(e=>{
@@ -43682,9 +43690,9 @@ async function carregarPainelConferenciaPrazoAno(){
       indicador: 'INDICADOR 03 · SAÍDA DO VEÍCULO'+eyebrowRire, titulo: 'Liberação no Prazo', area: 'OPERAÇÕES / DISTRIBUIÇÃO',
       anoSel, pctAnual, metaNum: 90, invertido: true, bMes,
       composicaoUnidade: 'rotas', composicaoItems: [
-        {label:'NO PRAZO', valor: noPrazoTotal, desc:'Saiu na data agendada (Calendário de Saídas).'},
+        {label:'NO PRAZO', valor: noPrazoTotal, desc:'Saída lançada na Expedição na data agendada ou antes (Calendário de Saídas).'},
         {label:'ROTAS EXTRAS', valor: extraTotal, desc:'Saíram sem agendamento no calendário: sem prazo, contam como no prazo no percentual (igual ao slide mensal).'},
-        {label:'FORA DO PRAZO', valor: foraTotal, desc:'Saiu depois da data, ou passou da data sem saída registrada.'},
+        {label:'FORA DO PRAZO', valor: foraTotal, desc:'Saída lançada depois da data agendada, ou passou da data sem saída registrada.'},
       ],
       baseTxt: `${noPrazoTotal+foraTotal+extraTotal} registros no ano`
     });
