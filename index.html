@@ -2720,6 +2720,8 @@ body.light-theme{
 .cme-fx-gargalo .cme-fx-n{fill:#f59e0b}
 .cme-fx-done .cme-fx-box{stroke:#059669;stroke-width:3.4;fill:color-mix(in srgb,#059669 12%,var(--bg-card))}
 .cme-fx-done .cme-fx-n{fill:#059669}
+.cme-fx-off{opacity:.22}
+.cme-mapa-row.fora{opacity:.4}
 .cme-mapa-row.gargalo{border:2px solid #f59e0b;background:color-mix(in srgb,#f59e0b 9%,var(--bg-card))}
 .cme-mapa-tempo{margin-top:6px;padding:6px 8px;border-radius:8px;background:color-mix(in srgb,#f59e0b 16%,transparent);font-size:.8rem;font-weight:700}
 .cme-mapa-tempo .ok{color:#059669}.cme-mapa-tempo .andamento{color:#b45309}
@@ -10652,7 +10654,7 @@ body.light-theme #page-frota-disponibilidade{
 const SUPA_URL = 'https://hiydkyslgiomdyginfdx.supabase.co';
 
 // ── VERSÃO DO SISTEMA — incrementar aqui força limpeza total do cache ──
-const APP_VERSION = '4.89.446';
+const APP_VERSION = '4.89.447';
 console.log('%c[CRONOS] index.html v'+APP_VERSION+' carregado em ' + new Date().toISOString(), 'color:#059669;font-weight:bold;font-size:13px');
 
 // Envelope seguro pro feather.replace(): um <span data-feather> com nome de
@@ -22083,27 +22085,47 @@ function _cmeAgilPendencias(c, etapa){
   });
   return falta;
 }
-// Passos em que a CME só CONFIRMA uma resposta (sem tempo): hoje, se o motorista encontrou a mercadoria (M03). Fica em cme_acionamentos
-// (setor 'motorista', resposta em retorno_obs.conf), já com retorno gravado, então não entra em "aguardando retorno" nem altera as etapas.
-const _CME_CONFIRMAR = { M03:{ 4:true } };
-const _cmeAgilConfirma = (cod, n) => !!(_CME_CONFIRMAR[cod] && _CME_CONFIRMAR[cod][n]);
+// Perguntas do fluxo (decisões): a CME ESCOLHE a resposta e o fluxo destaca só o caminho escolhido. Pedido do Gabriel, 2026-12-28
+// (antes só o passo 4 do M03 tinha botões). Fica em cme_acionamentos (setor 'motorista', retorno_obs {passo, fluxo, conf}), já com
+// retorno gravado, então não entra em "aguardando retorno" nem altera as etapas. O banco trava o registro depois do retorno, por isso
+// mudar a escolha grava um registro novo e vale o mais recente (o anterior fica como histórico).
+const _cmeAgilConfirma = (cod, n) => _cmePassoDef(cod, n)?.tipo === 'decisao';
 function _cmeAgilConfirmacao(c, cod, n){
-  const a = _cmeAgilAcionPasso(c, cod, n, 'motorista');
-  if(!a) return null;
-  try{ const j = JSON.parse(a.retorno_obs || ''); return j && j.conf ? { txt:j.conf, a } : null; }catch(e){ return null; }
+  const lista = _cmeAgilTodosAcion().filter(a => a.chamado_id === c.id && a.setor === 'motorista')
+    .map(a => { try{ const j = JSON.parse(a.retorno_obs || ''); return j && j.conf && j.passo === n && j.fluxo === cod ? { txt:j.conf, a } : null; }catch(e){ return null; } })
+    .filter(Boolean).sort((x, y) => new Date(x.a.acionado_em) - new Date(y.a.acionado_em));
+  return lista.length ? lista[lista.length - 1] : null;
 }
 function cmeAgilConfirmar(chamadoId, cod, n, idx){
   _cmeAcao('cmeAgilConfirmar|' + chamadoId + cod + n, async () => {
     const c = _CME.chamados.find(x => x.id === chamadoId), et = c && _cmeEtapaAtiva(c);
     const passo = _cmePassoDef(cod, n), op = passo && passo.opcoes && passo.opcoes[idx];
-    if(!c || !et || !op || _cmeAgilConfirmacao(c, cod, n)) return;
+    const atual = c && _cmeAgilConfirmacao(c, cod, n);
+    if(!c || !et || !op || (atual && atual.txt === op.label)) return;
     await supaFetch('cme_acionamentos', { method:'POST', body: JSON.stringify({ chamado_id:c.id, etapa_id:et.id, setor:'motorista', acionado_por:_cmeUsuario(), retorno_obs: JSON.stringify({ passo:n, fluxo:cod, conf:op.label }) }) });
     await cmeCarregar();
-    const a = _cmeAgilAcionPasso(c, cod, n, 'motorista');
-    if(a && !a.retorno_registrado_em) await supaFetch('cme_acionamentos?id=eq.' + a.id, { method:'PATCH', body: JSON.stringify({ retorno_registrado_por:_cmeUsuario(), retorno_registrado_em:new Date().toISOString() }) });
-    showToast('Confirmado: ' + op.label, 'success');
+    const nova = _cmeAgilConfirmacao(c, cod, n);
+    if(nova && !nova.a.retorno_registrado_em) await supaFetch('cme_acionamentos?id=eq.' + nova.a.id, { method:'PATCH', body: JSON.stringify({ retorno_registrado_por:_cmeUsuario(), retorno_registrado_em:new Date().toISOString() }) });
+    showToast('Escolhido: ' + op.label, 'success');
     await cmeCarregar(); cmeRender();
   });
+}
+// Caminho do fluxo conforme as escolhas. vis = passos que ainda podem acontecer (ramo não escolhido fica de fora);
+// certo = passos já garantidos (não dependem de pergunta sem resposta): só neles aparecem os botões.
+function _cmeCaminho(c, cod, F){
+  const vis = new Set(), certo = new Set(), escolha = {};
+  const anda = (n, garantido) => {
+    const p = typeof n === 'number' && F.passos[n];
+    if(!p || (vis.has(n) && (certo.has(n) || !garantido))) return;
+    vis.add(n); if(garantido) certo.add(n);
+    if(p.tipo !== 'decisao'){ anda(p.next, garantido); return; }
+    const conf = _cmeAgilConfirmacao(c, cod, n), i = conf ? p.opcoes.findIndex(o => o.label === conf.txt) : -1;
+    if(i >= 0){ escolha[n] = i; anda(p.opcoes[i].next, garantido); }
+    else p.opcoes.forEach(o => anda(o.next, false));
+  };
+  anda(F.inicio || _cmeOrdem(F)[0], true);
+  const primeiro = _cmeOrdem(F)[0]; vis.add(primeiro); certo.add(primeiro);   // o passo do motorista, antes do início
+  return { vis, certo, escolha };
 }
 function cmeAgilSolicitei(chamadoId, cod, n, k){
   _cmeAcao('cmeAgilSolicitei|' + chamadoId + cod + n + k, async () => {
@@ -22354,11 +22376,12 @@ function _cmeAgilMapaLista(c, ativa, soQuadros){
   const cod = _cmeEtapaFluxoCod(ativa, c), F = cod === 'DEV' ? _CME_FLUXOS.DEV : _CME_FLUXOS[c.motivo_cod];
   if(!F) return '';
   const et = (_CME.etapas[c.id] || []).filter(e => _cmeEtapaFluxoCod(e, c) === cod);
-  const nums = _cmeOrdem(F);
-  let h = soQuadros ? '<div class="cme-lab" style="margin:12px 0 6px">A registrar neste chamado <span class="cme-mut">· os passos em laranja do fluxo acima</span></div><div class="cme-mapa">' : '<div class="cme-lab" style="margin-bottom:6px">' + (cod === 'DEV' ? 'Fluxo de Devolução' : escapeHtml(F.label)) + '</div><div class="cme-mapa">';
+  const nums = _cmeOrdem(F), cam = _cmeCaminho(c, cod, F);
+  let h = soQuadros ? '<div class="cme-lab" style="margin:0 0 6px">Escolha e registre aqui <span class="cme-mut">· o fluxo abaixo destaca o caminho escolhido</span></div><div class="cme-mapa" style="margin-bottom:12px">' : '<div class="cme-lab" style="margin-bottom:6px">' + (cod === 'DEV' ? 'Fluxo de Devolução' : escapeHtml(F.label)) + '</div><div class="cme-mapa">';
   nums.forEach(n => {
     const p = F.passos[n], m = _cmeAgilMed(cod, n);
-    if(soQuadros && !(m === 'A' || _cmeAgilConfirma(cod, n))) return;
+    const noCaminho = cam.certo.has(n);
+    if(soQuadros && !((m === 'A' || _cmeAgilConfirma(cod, n)) && noCaminho)) return;
     const e = et.find(x => x.numero_sequencia === n);
     const visitado = !!e || nums.indexOf(n) < nums.indexOf(F.inicio || nums[0]) || et.some(x => (x.observacao_saida || '').indexOf(p.oque) >= 0);
     const ehAtiva = !!e && !e.encerrado_em;
@@ -22370,10 +22393,10 @@ function _cmeAgilMapaLista(c, ativa, soQuadros){
     const conf = _cmeAgilConfirma(cod, n) ? _cmeAgilConfirmacao(c, cod, n) : null;
     if(_cmeAgilConfirma(cod, n)){
       const hhc = x => new Date(x).toLocaleTimeString('pt-BR', { hour:'2-digit', minute:'2-digit', timeZone:'America/Bahia' });
-      if(conf) corpo += '<div class="cme-mapa-tempo">✓ Confirmado: <span class="ok">' + escapeHtml(conf.txt) + '</span> <span class="cme-mut">(' + hhc(conf.a.acionado_em) + (conf.a.acionado_por ? ' por ' + escapeHtml(conf.a.acionado_por) : '') + ')</span></div>';
-      else corpo += '<div class="cme-mapa-tempo">Confirme com o motorista: <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">' + p.opcoes.map((o, i) => '<button class="cme-btn pri" onclick="cmeAgilConfirmar(\'' + c.id + '\',\'' + cod + '\',' + n + ',' + i + ')">' + escapeHtml(o.label) + '</button>').join('') + '</div></div>';
+      if(conf) corpo += '<div class="cme-mapa-tempo">✓ Escolhido: <span class="ok">' + escapeHtml(conf.txt) + '</span> <span class="cme-mut">(' + hhc(conf.a.acionado_em) + (conf.a.acionado_por ? ' por ' + escapeHtml(conf.a.acionado_por) : '') + ')</span></div>';
+      if(noCaminho) corpo += '<div class="cme-mapa-tempo">' + (conf ? '<span class="cme-mut">Para mudar:</span>' : 'Escolha a resposta:') + ' <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">' + p.opcoes.map((o, i) => '<button class="cme-btn' + (conf ? (conf.txt === o.label ? ' pri' : '') : ' pri') + '" onclick="cmeAgilConfirmar(\'' + c.id + '\',\'' + cod + '\',' + n + ',' + i + ')">' + escapeHtml(o.label) + '</button>').join('') + '</div></div>';
     }
-    if(m === 'A'){
+    if(m === 'A' && noCaminho){
       corpo += '<div class="cme-mapa-tempo">⏱ Tempo de retorno à CME <span class="cme-mut" style="font-weight:400">(do pedido até a resposta chegar)</span>' + _cmeAgilSetoresMed(p, cod, n).map(k => {
         const a = _cmeAgilAcionPasso(c, cod, n, k), t = _cmeAgilTempoDe(a), nome = escapeHtml(_cmeQuemLabel(k));
         const hh = x => new Date(x).toLocaleTimeString('pt-BR', { hour:'2-digit', minute:'2-digit', timeZone:'America/Bahia' });
@@ -22385,7 +22408,7 @@ function _cmeAgilMapaLista(c, ativa, soQuadros){
     } else if(m === 'E' || m === 'D'){
       /* fim do trecho: sem destaque de cor */
     }
-    h += '<div class="cme-mapa-row' + (m === 'A' ? (blocoOk ? ' done' : ' gargalo') : (_cmeAgilConfirma(cod, n) ? (conf ? ' done' : ' gargalo') : '')) + '"><div class="cme-mapa-n">' + ((blocoOk || conf) ? '✓' : _cmeNumMostra(F, n)) + '</div><div class="cme-mapa-corpo">' + corpo + '</div></div>';
+    h += '<div class="cme-mapa-row' + (!cam.vis.has(n) ? ' fora' : !noCaminho ? '' : m === 'A' ? (blocoOk ? ' done' : ' gargalo') : (_cmeAgilConfirma(cod, n) ? (conf ? ' done' : ' gargalo') : '')) + '"><div class="cme-mapa-n">' + ((blocoOk || conf) ? '✓' : _cmeNumMostra(F, n)) + '</div><div class="cme-mapa-corpo">' + corpo + '</div></div>';
   });
   return h + '</div>';
 }
@@ -22446,6 +22469,9 @@ function _cmeFxLayout(F){
 function _cmeAgilEstadoPasso(c, cod, n){
   const F = cod === 'DEV' ? _CME_FLUXOS.DEV : _CME_FLUXOS[c.motivo_cod], p = F && F.passos[n], m = _cmeAgilMed(cod, n);
   if(!p) return '';
+  const cam = _cmeCaminho(c, cod, F);
+  if(!cam.vis.has(n)) return 'off';
+  if(!cam.certo.has(n)) return '';
   if(m === 'A') return _cmeAgilSetoresMed(p, cod, n).every(k => _cmeAgilTempoDe(_cmeAgilAcionPasso(c, cod, n, k))) ? 'done' : 'gargalo';
   if(_cmeAgilConfirma(cod, n)) return _cmeAgilConfirmacao(c, cod, n) ? 'done' : 'gargalo';
   return '';
@@ -22487,11 +22513,13 @@ function _cmeFxSvg(c, cod, F){
     else if(livre(a.lin, a.col + 1, b.col - 1) || b.col <= a.col){ pts = [[sx, sy], [cxB, sy], [cxB, ty], [tx, ty]]; lx = sx + 6; ly = sy - 7; }
     else if(livre(b.lin, a.col + 1, b.col - 1)){ pts = [[sx, sy], [cxA, sy], [cxA, ty], [tx, ty]]; lx = sx + 6; ly = sy - 7; }
     else { const baixo = H - 8; pts = [[sx, sy], [cxA, sy], [cxA, baixo], [cxB, baixo], [cxB, ty], [tx, ty]]; lx = sx + 6; ly = sy - 7; }   // sem caminho livre: desvia por baixo do desenho
-    setas += '<polyline class="cme-fx-seta" points="' + pts.map(q => Math.round(q[0]) + ',' + Math.round(q[1])).join(' ') + '" marker-end="url(#cmeFxPonta)"/>';
+    const cam = _cmeCaminho(c, cod, F);
+    const apagada = !cam.vis.has(e.de) || (typeof e.para === 'number' && !cam.vis.has(e.para)) || (decisao && cam.escolha[e.de] !== undefined && cam.escolha[e.de] !== e.idx);
+    setas += '<polyline class="cme-fx-seta' + (apagada ? ' cme-fx-off' : '') + '" points="' + pts.map(q => Math.round(q[0]) + ',' + Math.round(q[1])).join(' ') + '" marker-end="url(#cmeFxPonta)"/>';
     // saídas que sobem (ex.: M04) dividiriam o mesmo ponto: o rótulo curto (Sim/Não) vai junto da chegada de cada uma
     const sobe = decisao && b.lin < a.lin && !L.volta.has(e);
     if(sobe){ lx = cxB + 4; ly = ty - 6; }
-    if(decisao && e.rot) rotulos += '<text class="cme-fx-lab" x="' + Math.round(lx) + '" y="' + Math.round(ly) + '">' + escapeHtml(_cmeFxQuebra((sobe ? e.rot.split(/[ ,]/)[0] : e.rot).replace(/^(Sim|Não),?\s*/i, '$1 ').replace(/\s+/g, ' '), 18, 1)[0] || '') + '</text>';
+    if(decisao && e.rot) rotulos += '<text class="cme-fx-lab' + (apagada ? ' cme-fx-off' : '') + '" x="' + Math.round(lx) + '" y="' + Math.round(ly) + '">' + escapeHtml(_cmeFxQuebra((sobe ? e.rot.split(/[ ,]/)[0] : e.rot).replace(/^(Sim|Não),?\s*/i, '$1 ').replace(/\s+/g, ' '), 18, 1)[0] || '') + '</text>';
   });
   let nos = '';
   L.ids.forEach(id => {
@@ -22521,7 +22549,7 @@ function _cmeAgilMapaHtml(c, ativa){
   let svg = '';
   if(_CME_FLUXOGRAMA[cod]){ try{ svg = _cmeFxSvg(c, cod, F); }catch(e){ svg = ''; } }
   if(!svg) return _cmeAgilMapaLista(c, ativa, false);
-  return '<div class="cme-lab" style="margin-bottom:6px">' + (cod === 'DEV' ? 'Fluxo de Devolução' : escapeHtml(F.label)) + ' <span class="cme-mut">· consulta do fluxo · <b style="color:#f59e0b">laranja</b>: a registrar · <b style="color:#059669">verde</b>: registrado</span></div>' + svg + _cmeAgilMapaLista(c, ativa, true);
+  return _cmeAgilMapaLista(c, ativa, true) + '<div class="cme-lab" style="margin-bottom:6px">' + (cod === 'DEV' ? 'Fluxo de Devolução' : escapeHtml(F.label)) + ' <span class="cme-mut">· consulta do fluxo · <b style="color:#f59e0b">laranja</b>: a registrar · <b style="color:#059669">verde</b>: registrado</span></div>' + svg;
 }
 // Encerrar o chamado: só exige que todo "Solicitei" já tenha o retorno registrado
 function _cmeAgilAbertosDoChamado(c){

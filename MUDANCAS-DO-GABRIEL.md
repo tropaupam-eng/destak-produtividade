@@ -21,6 +21,11 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-28, Gabriel: CME: escolha da resposta nas perguntas do fluxo (forma de pagamento e demais) — v4.89.447
+Onde: `index.html`, `_cmeAgilConfirmacao`, `cmeAgilConfirmar`, `_cmeCaminho`, `_cmeAgilMapaLista`, `_cmeFxSvg`, `_cmeAgilMapaHtml`. Toda pergunta dos fluxos (M01 forma de pagamento; M03, M04, M05, M06, M11, M13, M15) ganha botões no chamado; depois da escolha, o ramo não escolhido fica apagado, os tempos a registrar são só os do caminho e a escolha aparece com hora e nome. Dá para mudar (fica o registro anterior como histórico, por causa da trava do banco). O quadro "Escolha e registre aqui" passou para cima do fluxograma. Antes só o M03 (mercadoria encontrada?) tinha botões. Usa `cme_acionamentos`, sem mudar tabelas.
+Como desfazer: `git revert` do commit desta entrada.
+Pendente/risco: escolher não abre sozinho o Fluxo de Devolução (o modo ágil não avança etapas); as escolhas são gravadas no banco de verdade, mesmo testando no local.
+
 ## 2026-12-28, Gabriel: CME: fluxos M01, M03 e M04 ajustados conforme o PDF "Fluxos_motivos_todos final" — v4.89.446
 Onde: `index.html`, `_CME_FLUXOS`, `_CME_MEDIR`, `_CME_MEDIR_SETOR`, `_cmeOrdem`/`_cmeNumMostra`. Só 4 páginas do PDF mudaram em relação ao de 02/12 (M05 só no título). M01: boleto agora passa por Auxiliar de Devolução → Comercial refatura → Assistente de Expedição → Setor Fiscal → nota e boleto ao cliente. M03: abatimento/boleto virou uma etapa; no boleto com divergência entram Comercial, Assistente, Fiscal e envio do boleto; a nota de devolução é pedida pelo Auxiliar de Devolução (antes "A definir"). M04: revisão da carga, armazém/CFTV e negociação com o cliente em paralelo, e a decisão "cliente fica com a mercadoria?" vale também para inversão não confirmada. "Assistente de Distribuição" passou a "Assistente de Expedição". Passos antigos ficam como `legado` (histórico e chamados em andamento); os novos têm número novo e `ordem` define a exibição. Também corrigido um defeito antigo do fluxograma: os rótulos das saídas apareciam como "$1 confirmada" em vez de "Sim confirmada".
 Como desfazer: `git revert` do commit desta entrada.
