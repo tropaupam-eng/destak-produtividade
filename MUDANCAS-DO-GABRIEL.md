@@ -21,6 +21,11 @@ Se algo quebrar: registrar aqui o erro, a data, o commit culpado e o `git revert
 
 ---
 
+## 2026-12-28, Gabriel: CME: fluxos M01, M03 e M04 ajustados conforme o PDF "Fluxos_motivos_todos final" — v4.89.446
+Onde: `index.html`, `_CME_FLUXOS`, `_CME_MEDIR`, `_CME_MEDIR_SETOR`, `_cmeOrdem`/`_cmeNumMostra`. Só 4 páginas do PDF mudaram em relação ao de 02/12 (M05 só no título). M01: boleto agora passa por Auxiliar de Devolução → Comercial refatura → Assistente de Expedição → Setor Fiscal → nota e boleto ao cliente. M03: abatimento/boleto virou uma etapa; no boleto com divergência entram Comercial, Assistente, Fiscal e envio do boleto; a nota de devolução é pedida pelo Auxiliar de Devolução (antes "A definir"). M04: revisão da carga, armazém/CFTV e negociação com o cliente em paralelo, e a decisão "cliente fica com a mercadoria?" vale também para inversão não confirmada. "Assistente de Distribuição" passou a "Assistente de Expedição". Passos antigos ficam como `legado` (histórico e chamados em andamento); os novos têm número novo e `ordem` define a exibição. Também corrigido um defeito antigo do fluxograma: os rótulos das saídas apareciam como "$1 confirmada" em vez de "Sim confirmada".
+Como desfazer: `git revert` do commit desta entrada.
+Pendente/risco: o fluxo é linear, então o "em paralelo" do M04 aparece como passo seguinte, com o aviso no texto. Chamados abertos com este fluxo nas etapas 2 continuam normais.
+
 ## 2026-12-21, Gabriel: CME: cada chamado mostra o nome de quem abriu — v4.89.444
 Onde: `index.html`, `_cmeCardHtml` (linha "Aberto ..." do cartão do chamado): "Aberto 03/12, 11:07 por NOME (há 17 dias)". O nome vem de `cme_chamados.aberto_por`, que já era gravado ao abrir (usuário logado no chamado manual; quem registrou a ocorrência nos chamados automáticos); nada novo no banco. Só leitura.
 Como desfazer: `git revert` do commit desta entrada.
